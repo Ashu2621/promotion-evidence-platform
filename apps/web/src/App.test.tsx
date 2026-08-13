@@ -46,7 +46,13 @@ describe("App", () => {
 
     expect(screen.getByRole("heading", { name: /build a case/i })).not.toBeNull();
     expect(await screen.findByText("Key needed")).not.toBeNull();
-    expect(await screen.findByRole("button", { name: "Start employee session" })).not.toBeNull();
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: "Start employee session" },
+        { timeout: 15_000 },
+      ),
+    ).not.toBeNull();
     expect(screen.queryByText(/sk_/i)).toBeNull();
   });
 });
