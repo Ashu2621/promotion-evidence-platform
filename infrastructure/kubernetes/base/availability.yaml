@@ -1,0 +1,55 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: promotion-api
+  namespace: promotion-evidence
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: promotion-api}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: promotion-web
+  namespace: promotion-evidence
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: promotion-web}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: promotion-api
+  namespace: promotion-evidence
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: promotion-api}
+  minReplicas: 3
+  maxReplicas: 10
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: promotion-worker
+  namespace: promotion-evidence
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: promotion-worker}
+  minReplicas: 2
+  maxReplicas: 12
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}

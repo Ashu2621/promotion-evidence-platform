@@ -1,0 +1,112 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - run: npm ci --ignore-scripts
+      - run: python -m ruff check .
+      - run: python -m mypy services packages tests
+      - run: python -m bandit -c pyproject.toml -r services packages scripts -q
+      - run: python scripts/audit_dependencies.py
+      - run: python -m pip check
+      - run: python scripts/check_secrets.py
+      - run: python -m pytest -m "not integration and not live" -W error
+      - run: npm run lint && npm run typecheck && npm test && npm run build
+      - run: npm audit --audit-level=high
+      - run: kubectl kustomize infrastructure/kubernetes/base > /tmp/promotion.yaml
+      - run: python -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/promotion.yaml'))); assert len(docs)==24"
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: services/api_gateway/Dockerfile
+          push: false
+          load: true
+          tags: promotion-api:ci
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: services/evidence_worker/Dockerfile
+          push: false
+          load: true
+          tags: promotion-worker:ci
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: false
+          load: true
+          tags: promotion-web:ci
+      - uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: promotion-api:ci
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - name: Create synthetic CI configuration
+        shell: bash
+        run: |
+          cp .env.example .env
+          python - <<'PY'
+          from pathlib import Path
+          path=Path('.env')
+          text=path.read_text()
+          text=text.replace('replace-with-local-password','ci-only-random-password-12345')
+          text=text.replace('replace-with-a-long-random-local-secret','ci-only-demo-session-secret-123456')
+          text=text.replace('QDRANT_API_KEY=','QDRANT_API_KEY=ci-only-qdrant-key-123456')
+          path.write_text(text)
+          PY
+      - run: docker compose --env-file .env -f infrastructure/compose/docker-compose.yml up -d --wait
+      - run: python scripts/bootstrap_database.py
+      - run: python -m pytest -m "integration and not live" -W error

@@ -1,0 +1,111 @@
+import hashlib
+import logging
+import time
+from typing import Any
+
+from redis.asyncio import Redis
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from promotion_gateway.config import Settings
+
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class RateLimitMiddleware:
+    """Distributed fixed-window protection for mutating API requests."""
+
+    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
+        self.app = app
+        self._enabled = settings.rate_limit_enabled
+        self._limit = settings.rate_limit_mutations_per_minute
+        self._redis: Redis | None = None
+        self._redis_url = settings.redis_url.get_secret_value()
+        self._logger = logging.getLogger("promotion.rate_limit")
+
+    def _client_keys(self, scope: Scope, window: int) -> tuple[str, ...]:
+        request = Request(scope)
+        credential = request.headers.get("authorization") or request.cookies.get(
+            "promotion_session"
+        )
+        client = scope.get("client")
+        host = str(client[0]) if client else "unknown"
+        ip_digest = hashlib.sha256(host.encode("utf-8")).hexdigest()[:24]
+        keys = [f"promotion:rate:mutation:{window}:ip:{ip_digest}"]
+        if credential:
+            credential_digest = hashlib.sha256(credential.encode("utf-8")).hexdigest()[:24]
+            keys.append(f"promotion:rate:mutation:{window}:identity:{credential_digest}")
+        return tuple(keys)
+
+    async def _increment(self, keys: tuple[str, ...]) -> int:
+        if self._redis is None:
+            self._redis = Redis.from_url(
+                self._redis_url,
+                encoding="utf-8",
+                decode_responses=True,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            )
+        pipeline = self._redis.pipeline(transaction=True)
+        for key in keys:
+            pipeline.incr(key)
+            pipeline.expire(key, 70, nx=True)
+        result: list[Any] = await pipeline.execute()
+        return max(int(result[index]) for index in range(0, len(result), 2))
+
+    @staticmethod
+    def _problem(request_id: str, status: int, code: str, message: str) -> JSONResponse:
+        return JSONResponse(
+            status_code=status,
+            media_type="application/problem+json",
+            headers={"X-Request-ID": request_id, "Retry-After": "60"},
+            content={
+                "error": {
+                    "code": code,
+                    "message": message,
+                    "retryable": True,
+                    "suggested_action": "retry_later",
+                    "request_id": request_id,
+                    "details": {},
+                }
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            not self._enabled
+            or scope.get("type") != "http"
+            or scope.get("method") not in _MUTATING_METHODS
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        request_id = getattr(request.state, "request_id", "unknown")
+        window = int(time.time()) // 60
+        try:
+            count = await self._increment(self._client_keys(scope, window))
+        except Exception:
+            self._logger.exception(
+                "rate-limit backend unavailable",
+                extra={"event": "rate_limit_backend_unavailable", "request_id": request_id},
+            )
+            response = self._problem(
+                request_id,
+                503,
+                "RATE_LIMIT_BACKEND_UNAVAILABLE",
+                "Request protection is temporarily unavailable.",
+            )
+            await response(scope, receive, send)
+            return
+        if count > self._limit:
+            response = self._problem(
+                request_id,
+                429,
+                "RATE_LIMIT_EXCEEDED",
+                "Too many mutating requests were submitted.",
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

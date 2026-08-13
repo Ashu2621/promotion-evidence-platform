@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion-worker
+  namespace: promotion-evidence
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: promotion-worker}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: promotion-worker}
+    spec:
+      serviceAccountName: promotion-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: ghcr.io/replace-me/promotion-worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command: ["python", "-m", "celery", "-A", "evidence_worker.celery_app:celery_app", "worker", "--queues=evidence-processing,criteria-analysis", "--concurrency=2", "--loglevel=INFO"]
+          envFrom:
+            - configMapRef: {name: promotion-config}
+            - secretRef: {name: promotion-secrets}
+          resources:
+            requests: {cpu: 300m, memory: 512Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
+      terminationGracePeriodSeconds: 90
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion-beat
+  namespace: promotion-evidence
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: promotion-beat}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: promotion-beat}
+    spec:
+      serviceAccountName: promotion-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: beat
+          image: ghcr.io/replace-me/promotion-worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command: ["python", "-m", "celery", "-A", "evidence_worker.celery_app:celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+          envFrom:
+            - configMapRef: {name: promotion-config}
+            - secretRef: {name: promotion-secrets}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion-consumer
+  namespace: promotion-evidence
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: promotion-consumer}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: promotion-consumer}
+    spec:
+      serviceAccountName: promotion-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: consumer
+          image: ghcr.io/replace-me/promotion-worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command: ["python", "scripts/run_lifecycle_consumer.py"]
+          envFrom:
+            - configMapRef: {name: promotion-config}
+            - secretRef: {name: promotion-secrets}
+          resources:
+            requests: {cpu: 150m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}

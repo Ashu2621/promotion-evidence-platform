@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion-api
+  namespace: promotion-evidence
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: promotion-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: promotion-api
+    spec:
+      serviceAccountName: promotion-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/replace-me/promotion-api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: promotion-config
+            - secretRef:
+                name: promotion-secrets
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+              httpHeaders: &probeHeaders
+                - {name: Host, value: promotion-api}
+            failureThreshold: 30
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+              httpHeaders: *probeHeaders
+            periodSeconds: 15
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/v1/readiness
+              port: http
+              httpHeaders: *probeHeaders
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: promotion-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: promotion-api
+  namespace: promotion-evidence
+spec:
+  selector:
+    app.kubernetes.io/name: promotion-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

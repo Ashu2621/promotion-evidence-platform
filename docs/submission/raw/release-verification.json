@@ -1,0 +1,34 @@
+{
+  "release": "0.7.0",
+  "performed_at": "2026-08-14T02:16:30+05:30",
+  "result": "pass",
+  "python": {
+    "compile": "pass",
+    "ruff_source_files": 80,
+    "mypy_source_files": 80,
+    "bandit_high_findings": 0,
+    "dependency_vulnerabilities": 0,
+    "pip_check": "pass",
+    "secret_scan_source_like_files": 221,
+    "pytest_passed": 63,
+    "pytest_live_deselected": 2
+  },
+  "typescript": {
+    "typecheck_workspaces": 3,
+    "web_tests": 2,
+    "word_addin_tests": 2,
+    "production_builds": 3,
+    "npm_high_vulnerabilities": 0
+  },
+  "standalone_public_packages": {
+    "promotion_packet_builder_tests": 3,
+    "crash_resume_demo_tests": 1,
+    "async_review_fsm_tests": 9
+  },
+  "infrastructure": {
+    "compose_services_healthy": 5,
+    "database_migrations": "pass",
+    "kubernetes_yaml_documents": 24
+  },
+  "live_superdocs": "separate bounded synthetic proof passed"
+}

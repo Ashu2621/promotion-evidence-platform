@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="TaskPaneApp">
+  <Id>f55ecdd1-1140-4bd5-a88f-3b187f04f115</Id>
+  <Version>0.7.0.0</Version>
+  <ProviderName>Promotion Evidence</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Promotion Evidence" />
+  <Description DefaultValue="Apply explicitly approved promotion-packet changes." />
+  <SupportUrl DefaultValue="https://localhost:3000/" />
+  <AppDomains>
+    <AppDomain>https://localhost:3000</AppDomain>
+    <AppDomain>http://127.0.0.1:8000</AppDomain>
+  </AppDomains>
+  <Hosts><Host Name="Document" /></Hosts>
+  <DefaultSettings><SourceLocation DefaultValue="https://localhost:3000/" /></DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>

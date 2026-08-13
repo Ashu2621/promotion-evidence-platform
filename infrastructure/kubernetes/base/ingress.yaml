@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: promotion-web
+  namespace: promotion-evidence
+  annotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 26m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "70"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [promotion.example.com]
+      secretName: promotion-ingress-tls
+  rules:
+    - host: promotion.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: promotion-web, port: {name: http}}

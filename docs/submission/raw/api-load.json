@@ -1,0 +1,22 @@
+{
+  "acceptance": {
+    "p95_limit_ms": 750.0,
+    "passed": true
+  },
+  "concurrency": 25,
+  "duration_seconds": 3.069,
+  "latency_ms": {
+    "max": 1094.62,
+    "mean": 147.5,
+    "median": 118.21,
+    "min": 17.19,
+    "p95": 389.14,
+    "sample_stdev": 124.27
+  },
+  "requests": 500,
+  "status_counts": {
+    "200": 500
+  },
+  "throughput_rps": 162.92,
+  "transport_failures": 0
+}

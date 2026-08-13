@@ -1,0 +1,35 @@
+{
+  "name": "promotion-evidence-platform",
+  "version": "0.7.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/word-addin",
+    "packages/contracts-typescript"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace @promotion/web",
+    "dev:worker": ".\\.venv\\Scripts\\python.exe -m celery -A evidence_worker.celery_app:celery_app worker --pool=solo --queues=evidence-processing,criteria-analysis --loglevel=INFO",
+    "dev:beat": ".\\.venv\\Scripts\\python.exe -m celery -A evidence_worker.celery_app:celery_app beat --loglevel=INFO",
+    "dev:consumer": ".\\.venv\\Scripts\\python.exe scripts\\run_lifecycle_consumer.py",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "infra:config": "docker compose --env-file .env -f infrastructure/compose/docker-compose.yml config --quiet",
+    "infra:up": "docker compose --env-file .env -f infrastructure/compose/docker-compose.yml up -d --wait",
+    "infra:status": "docker compose --env-file .env -f infrastructure/compose/docker-compose.yml ps",
+    "db:bootstrap": ".\\.venv\\Scripts\\python.exe scripts\\bootstrap_database.py",
+    "processing:dispatch": ".\\.venv\\Scripts\\python.exe scripts\\dispatch_processing_jobs.py",
+    "events:publish": ".\\.venv\\Scripts\\python.exe scripts\\publish_outbox.py",
+    "events:consume": ".\\.venv\\Scripts\\python.exe scripts\\consume_lifecycle_event.py",
+    "vectors:rebuild": ".\\.venv\\Scripts\\python.exe scripts\\rebuild_vector_index.py --replace"
+  },
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

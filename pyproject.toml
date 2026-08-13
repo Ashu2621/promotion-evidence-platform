@@ -1,0 +1,110 @@
+[build-system]
+requires = ["setuptools>=75", "wheel>=0.45"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "promotion-evidence-platform"
+version = "0.7.0"
+description = "Evidence-grounded promotion packet workflow"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "alembic>=1.19.1,<2",
+  "asyncpg>=0.31,<1",
+  "celery[redis]>=5.6.3,<6",
+  "confluent-kafka>=2.15.0,<3",
+  "fastapi>=0.116,<1",
+  "httpx>=0.28,<1",
+  "langgraph>=1.2.11,<2",
+  "langgraph-checkpoint-postgres>=3.1.2,<4",
+  "langgraph-checkpoint-sqlite>=3.1.1,<4",
+  "minio>=7.2.20,<8",
+  "prometheus-client>=0.23.1,<1",
+  "pydantic>=2.11,<3",
+  "pydantic-settings>=2.10,<3",
+  "pyjwt[crypto]>=2.12.0,<3",
+  "psycopg[binary]>=3.3.4,<4",
+  "pypdf>=6.15.0,<7",
+  "python-docx>=1.2.0,<2",
+  "python-multipart>=0.0.20,<1",
+  "qdrant-client>=1.19.0,<2",
+  "reportlab>=4.4,<5",
+  "sqlalchemy>=2.0.52,<3",
+  "uvicorn[standard]>=0.35,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "bandit[toml]>=1.8.6,<2",
+  "mypy>=1.17,<2",
+  "pip-audit>=2.9.0,<3",
+  "pytest>=9.0.3,<10",
+  "pytest-asyncio>=1.1,<2",
+  "respx>=0.22,<1",
+  "ruff>=0.12,<1",
+]
+
+[tool.setuptools.packages.find]
+where = [
+  "services/api_gateway",
+  "services/evidence_worker",
+  "packages/superdocs_client",
+  "packages/review_fsm",
+  "packages/agent_orchestrator",
+]
+include = [
+  "agent_orchestrator*",
+  "promotion_gateway*",
+  "evidence_worker*",
+  "superdocs_client*",
+  "review_fsm*",
+]
+namespaces = false
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+markers = [
+  "integration: requires the local Docker Compose dependencies",
+  "live: calls an explicitly configured external development service",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["services", "packages", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ASYNC"]
+
+[tool.bandit]
+exclude_dirs = [".venv", "node_modules", "tests"]
+skips = ["B101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+show_error_codes = true
+mypy_path = [
+  "services/api_gateway",
+  "services/evidence_worker",
+  "packages/superdocs_client",
+  "packages/review_fsm",
+  "packages/agent_orchestrator",
+]
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["reportlab", "reportlab.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["evidence_worker.celery_app", "evidence_worker.tasks"]
+disallow_untyped_decorators = false

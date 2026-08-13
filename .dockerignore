@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+node_modules
+apps/*/dist
+output
+logs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets
+tmp
+__pycache__
+*.pyc

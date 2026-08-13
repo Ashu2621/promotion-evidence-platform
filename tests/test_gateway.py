@@ -1,0 +1,74 @@
+import httpx
+import pytest
+from promotion_gateway.app import create_app
+from promotion_gateway.config import get_settings
+
+
+@pytest.mark.asyncio
+async def test_health_and_request_id() -> None:
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/api/v1/health",
+            headers={"X-Request-ID": "request-1234"},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["x-request-id"] == "request-1234"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-security-policy"].startswith("default-src 'none'")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.json()["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_invalid_request_id_is_replaced() -> None:
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/v1/health", headers={"X-Request-ID": "bad id"})
+
+    assert response.status_code == 200
+    assert response.headers["x-request-id"].startswith("req_")
+
+
+@pytest.mark.asyncio
+async def test_superdocs_status_never_returns_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SUPERDOCS_API_KEY", "sk_test_secret")
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/v1/integrations/superdocs/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "provider": "superdocs",
+        "configured": True,
+        "mode": "backend_only",
+    }
+    assert "sk_test_secret" not in response.text
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_metrics_require_configured_bearer_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "metrics-test-token-that-is-long-enough"
+    monkeypatch.setenv("METRICS_BEARER_TOKEN", secret)
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        denied = await client.get("/internal/metrics")
+        accepted = await client.get(
+            "/internal/metrics",
+            headers={"Authorization": f"Bearer {secret}"},
+        )
+
+    assert denied.status_code == 401
+    assert accepted.status_code == 200
+    assert "promotion_http_requests_total" in accepted.text
+    assert secret not in accepted.text
+    get_settings.cache_clear()

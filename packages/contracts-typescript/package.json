@@ -1,0 +1,11 @@
+{
+  "name": "@promotion/contracts-typescript",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

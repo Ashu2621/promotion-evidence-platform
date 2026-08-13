@@ -1,0 +1,3 @@
+Led a cross-team reliability project with a documented operating model.
+Reduced production incidents by 42 percent and improved recovery time by 31 percent.
+Mentored three engineers and transferred ownership with source-linked runbooks.
