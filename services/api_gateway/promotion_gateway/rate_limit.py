@@ -13,6 +13,14 @@ from promotion_gateway.config import Settings
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+def _is_guarded_request(scope: Scope) -> bool:
+    method = str(scope.get("method", ""))
+    if method in _MUTATING_METHODS:
+        return True
+    path = str(scope.get("path", ""))
+    return method == "GET" and (path.endswith("/evidence/search") or "/exports/" in path)
+
+
 class RateLimitMiddleware:
     """Distributed fixed-window protection for mutating API requests."""
 
@@ -20,6 +28,7 @@ class RateLimitMiddleware:
         self.app = app
         self._enabled = settings.rate_limit_enabled
         self._limit = settings.rate_limit_mutations_per_minute
+        self._session_cookie_name = settings.session_cookie_name
         self._redis: Redis | None = None
         self._redis_url = settings.redis_url.get_secret_value()
         self._logger = logging.getLogger("promotion.rate_limit")
@@ -27,7 +36,7 @@ class RateLimitMiddleware:
     def _client_keys(self, scope: Scope, window: int) -> tuple[str, ...]:
         request = Request(scope)
         credential = request.headers.get("authorization") or request.cookies.get(
-            "promotion_session"
+            self._session_cookie_name
         )
         client = scope.get("client")
         host = str(client[0]) if client else "unknown"
@@ -76,7 +85,7 @@ class RateLimitMiddleware:
         if (
             not self._enabled
             or scope.get("type") != "http"
-            or scope.get("method") not in _MUTATING_METHODS
+            or not _is_guarded_request(scope)
         ):
             await self.app(scope, receive, send)
             return

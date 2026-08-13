@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import "./styles.css";
@@ -43,6 +43,7 @@ function saveSetting(key: string, value: unknown): Promise<void> {
 }
 
 function TaskPane() {
+  const reviewKey = useRef(`word-review-${crypto.randomUUID()}`);
   const [packetId, setPacketId] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [job, setJob] = useState<SuperDocsJob | null>(null);
@@ -101,13 +102,14 @@ function TaskPane() {
         method: "POST",
         headers: {
           "Content-Type": "application/json", "If-Match": `"${String(job.version)}"`,
-          "Idempotency-Key": `word-review-${crypto.randomUUID()}`,
+          "Idempotency-Key": reviewKey.current,
         },
         body: JSON.stringify({ changes: ordered }),
       });
       const applied = await applyWordPlan(plan);
       await saveSetting(PENDING_PLAN_KEY, []);
       setPendingPlan(null); setJob(null);
+      reviewKey.current = `word-review-${crypto.randomUUID()}`;
       setMessage(`${String(applied)} approved exact range(s) applied; rejected ranges were untouched.`);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Review failed closed."); }
     finally { setBusy(false); }

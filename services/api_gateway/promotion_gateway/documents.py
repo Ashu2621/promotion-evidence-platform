@@ -341,6 +341,19 @@ async def generate_document(
                 snapshots,
             )
             await session.execute(
+                text(
+                    """UPDATE document.superdocs_jobs
+                    SET status='EXPIRED',version=version+1,
+                        last_error_code='SUPERDOCS_JOB_EXPIRED',
+                        last_error_message='The provider review window expired.',
+                        completed_at=clock_timestamp(),updated_at=clock_timestamp()
+                    WHERE packet_id=:packet AND expires_at <= clock_timestamp()
+                      AND status IN ('STARTING','PENDING','IN_PROGRESS','AWAITING_APPROVAL',
+                       'SUBMITTING_DECISION','SUBMITTING_CONTINUATION','CANCELLING')"""
+                ),
+                {"packet": packet["id"]},
+            )
+            await session.execute(
                 text("""UPDATE packet.document_versions
                   SET status='SUPERSEDED',updated_at=clock_timestamp()
                   WHERE packet_id=:packet AND status='IN_REVIEW'
@@ -1087,18 +1100,16 @@ async def download_export(
         raise ApiError(
             status_code=404, code="EXPORT_NOT_FOUND", message="Verified export was not found."
         )
-    content = await get_object_storage().get(str(row["object_key"]))
-    if hashlib.sha256(content).digest() != bytes(row["sha256"]):
-        raise ApiError(
-            status_code=409,
-            code="EXPORT_INTEGRITY_FAILED",
-            message="Stored export failed its integrity check.",
-        )
+    expected_sha256 = bytes(row["sha256"])
+    content = await get_object_storage().stream_verified(
+        str(row["object_key"]), expected_sha256
+    )
     return StreamingResponse(
-        iter([content]),
+        content,
         media_type=str(row["media_type"]),
         headers={
             "Content-Disposition": f'attachment; filename="{row["filename"]}"',
             "Cache-Control": "private, no-store",
+            "X-Content-SHA256": expected_sha256.hex(),
         },
     )

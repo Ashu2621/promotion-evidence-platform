@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from fastapi import Request
 from promotion_gateway.app import create_app
 from promotion_gateway.config import get_settings
 
@@ -72,3 +73,63 @@ async def test_metrics_require_configured_bearer_token(
     assert "promotion_http_requests_total" in accepted.text
     assert secret not in accepted.text
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_metrics_fail_closed_without_configured_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("METRICS_BEARER_TOKEN", "")
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/internal/metrics")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "METRICS_AUTHENTICATION_NOT_CONFIGURED"
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_unhandled_errors_keep_envelope_request_id_and_cors() -> None:
+    get_settings.cache_clear()
+    app = create_app()
+
+    @app.get("/test/unhandled")
+    async def unhandled(_: Request) -> None:
+        raise RuntimeError("sensitive internal failure")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/test/unhandled",
+            headers={"Origin": "http://127.0.0.1:5173", "X-Request-ID": "request-boom-123"},
+        )
+
+    assert response.status_code == 500
+    assert response.headers["x-request-id"] == "request-boom-123"
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+    assert response.json() == {
+        "error": {
+            "code": "INTERNAL_SERVER_ERROR",
+            "message": "The server could not complete the request.",
+            "retryable": True,
+            "suggested_action": "retry_request",
+            "request_id": "request-boom-123",
+            "details": {},
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_local_docs_alias_and_csp_allow_swagger_assets() -> None:
+    get_settings.cache_clear()
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test", follow_redirects=True
+    ) as client:
+        response = await client.get("/docs")
+
+    assert response.status_code == 200
+    assert "Swagger UI" in response.text
+    assert "script-src https://cdn.jsdelivr.net" in response.headers["content-security-policy"]

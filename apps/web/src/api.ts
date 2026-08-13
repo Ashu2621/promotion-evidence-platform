@@ -1,4 +1,14 @@
 import { getAccessToken, getApiBaseUrl } from "./auth";
+import type {
+  Artifact,
+  ErrorEnvelope,
+  EvidenceChunk,
+  Packet,
+  SuperDocsChange,
+  SuperDocsJob,
+} from "@promotion/contracts-typescript";
+
+export type { Artifact, EvidenceChunk, Packet, SuperDocsChange, SuperDocsJob };
 
 export interface ServiceHealth {
   status: string;
@@ -19,39 +29,9 @@ export interface DemoSession {
   expires_in_seconds: number;
 }
 
-export interface Packet {
-  id: string;
-  title: string;
-  target_role: string;
-  target_level: string;
-  template_id: string;
-  rubric_version_id: string;
-  status: string;
-  version: number;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface PacketPage {
   items: Packet[];
   page: { next_cursor: string | null; has_more: boolean };
-}
-
-export interface Artifact {
-  id: string;
-  packet_id: string;
-  version_id: string;
-  filename: string;
-  type: string;
-  status: string;
-  size_bytes: number;
-  sha256: string;
-  processing_job_id: string | null;
-  classification: string | null;
-  classification_confidence: number | null;
-  chunk_count: number;
-  error_code: string | null;
-  created_at: string;
 }
 
 export interface ArtifactPage {
@@ -59,19 +39,10 @@ export interface ArtifactPage {
   page: { next_cursor: string | null; has_more: boolean };
 }
 
-export interface EvidenceChunk {
-  id: string;
-  artifact_id: string;
-  artifact_version_id: string;
-  ordinal: number;
-  content: string;
-  source_locator: { kind: string; [key: string]: unknown };
-  indexed_at: string | null;
-}
-
 export interface EvidenceChunkPage {
   items: EvidenceChunk[];
   has_more: boolean;
+  next_cursor: string | null;
 }
 
 export interface EvidenceProcessingSummary {
@@ -118,9 +89,7 @@ async function requestJson<T>(
     let code = "GATEWAY_REQUEST_FAILED";
     let message = `Gateway returned HTTP ${String(response.status)}`;
     try {
-      const body = (await response.json()) as {
-        error?: { code?: string; message?: string };
-      };
+      const body = (await response.json()) as Partial<ErrorEnvelope>;
       code = body.error?.code ?? code;
       message = body.error?.message ?? message;
     } catch {
@@ -149,22 +118,25 @@ export const startDemoSession = (persona: "employee" | "reviewer") =>
 
 export const startEmployeeSession = () => startDemoSession("employee");
 
-export const listPackets = (signal?: AbortSignal) =>
-  requestJson<PacketPage>("/packets?limit=20", {}, signal);
+export const listPackets = (cursor?: string, signal?: AbortSignal) =>
+  requestJson<PacketPage>(`/packets?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, {}, signal);
 
 export const createPacket = (input: {
   title: string;
   target_role: string;
   target_level: string;
+  idempotencyKey: string;
 }) =>
   requestJson<Packet>("/packets", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Idempotency-Key": `packet-${crypto.randomUUID()}`,
+      "Idempotency-Key": input.idempotencyKey,
     },
     body: JSON.stringify({
-      ...input,
+      title: input.title,
+      target_role: input.target_role,
+      target_level: input.target_level,
       template_id: "tpl_promotion_standard_v1",
       rubric_version_id: "rub_promotion_standard_v1",
     }),
@@ -180,19 +152,19 @@ export const getEvidenceProcessingSummary = (packetId: string, signal?: AbortSig
     signal,
   );
 
-export const listEvidenceChunks = (packetId: string, signal?: AbortSignal) =>
+export const listEvidenceChunks = (packetId: string, cursor?: string, signal?: AbortSignal) =>
   requestJson<EvidenceChunkPage>(
-    `/packets/${encodeURIComponent(packetId)}/evidence/chunks?limit=100`,
+    `/packets/${encodeURIComponent(packetId)}/evidence/chunks?limit=10${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
     {},
     signal,
   );
 
-export const uploadArtifact = (packetId: string, file: File) => {
+export const uploadArtifact = (packetId: string, file: File, idempotencyKey: string) => {
   const body = new FormData();
   body.set("file", file);
   return requestJson<Artifact>(`/packets/${encodeURIComponent(packetId)}/artifacts`, {
     method: "POST",
-    headers: { "Idempotency-Key": `artifact-${crypto.randomUUID()}` },
+    headers: { "Idempotency-Key": idempotencyKey },
     body,
   });
 };
@@ -300,7 +272,8 @@ export const decideReview = (
   packetId: string,
   review: Pick<ReviewItem, "id" | "version">,
   decision: "APPROVE" | "REJECT",
-  reason?: string,
+  reason: string | undefined,
+  idempotencyKey: string,
 ) =>
   requestJson<DecisionResult>(
     `/packets/${encodeURIComponent(packetId)}/reviews/${encodeURIComponent(review.id)}/decisions`,
@@ -309,7 +282,7 @@ export const decideReview = (
       headers: {
         "Content-Type": "application/json",
         "If-Match": `"${String(review.version)}"`,
-        "Idempotency-Key": `review-${crypto.randomUUID()}`,
+        "Idempotency-Key": idempotencyKey,
       },
       body: JSON.stringify({ decision, reason }),
     },
@@ -337,9 +310,9 @@ export interface DocumentPage { packet_id: string; items: ControlledDocument[]; 
 
 export const listDocuments = (packetId: string, signal?: AbortSignal) =>
   requestJson<DocumentPage>(`/packets/${encodeURIComponent(packetId)}/documents`, {}, signal);
-export const generateDocument = (packetId: string) =>
+export const generateDocument = (packetId: string, idempotencyKey: string) =>
   requestJson<ControlledDocument>(`/packets/${encodeURIComponent(packetId)}/documents/generate`, {
-    method: "POST", headers: { "Idempotency-Key": `document-${crypto.randomUUID()}` },
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey },
   });
 export const getEditorDocument = (
   packetId: string, documentId: string, signal?: AbortSignal,
@@ -352,6 +325,7 @@ export const saveEditorDocument = (
   document: Pick<EditorDocument, "id" | "edit_version">,
   contentHtml: string,
   touchedChunkIds: string[],
+  idempotencyKey: string,
 ) => requestJson<EditorDocument>(
   `/packets/${encodeURIComponent(packetId)}/documents/${encodeURIComponent(document.id)}/content`,
   {
@@ -359,7 +333,7 @@ export const saveEditorDocument = (
     headers: {
       "Content-Type": "application/json",
       "If-Match": `"${String(document.edit_version)}"`,
-      "Idempotency-Key": `document-content-${crypto.randomUUID()}`,
+      "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({ content_html: contentHtml, touched_chunk_ids: touchedChunkIds }),
   },
@@ -367,49 +341,23 @@ export const saveEditorDocument = (
 export const decideDocumentProposal = (
   packetId: string, proposal: Pick<DocumentProposal, "id" | "version">,
   decision: "APPROVE" | "REJECT",
+  reason: string | undefined,
+  idempotencyKey: string,
 ) => requestJson<{ proposal_id: string; status: string; version: number; document_status: string }>(
   `/packets/${encodeURIComponent(packetId)}/document-proposals/${encodeURIComponent(proposal.id)}/decisions`,
   { method: "POST", headers: { "Content-Type": "application/json",
       "If-Match": `"${String(proposal.version)}"`,
-      "Idempotency-Key": `document-decision-${crypto.randomUUID()}` },
-    body: JSON.stringify({ decision, reason: decision === "REJECT" ? "Proposal needs revision." : undefined }) },
+      "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ decision, reason }) },
 );
-export const createDocumentExport = (packetId: string, format: "DOCX" | "PDF") =>
+export const createDocumentExport = (
+  packetId: string, format: "DOCX" | "PDF", idempotencyKey: string,
+) =>
   requestJson<DocumentExport>(`/packets/${encodeURIComponent(packetId)}/exports`, {
     method: "POST", headers: { "Content-Type": "application/json",
-      "Idempotency-Key": `export-${format.toLowerCase()}-${crypto.randomUUID()}` },
+      "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ format }),
   });
-
-export interface SuperDocsChange {
-  change_id: string;
-  operation: "edit" | "create" | "delete";
-  chunk_id: string | null;
-  insert_after_chunk_id: string | null;
-  old_html: string | null;
-  new_html: string | null;
-  explanation: string;
-}
-
-export interface SuperDocsJob {
-  id: string;
-  document_id: string;
-  status: string;
-  version: number;
-  approval_round: number;
-  progress: number;
-  progress_message: string | null;
-  changes: SuperDocsChange[];
-  continuation_prompt: Record<string, unknown> | null;
-  model_tier: "core" | "turbo" | "pro" | "max";
-  thinking_depth: "fast" | "balanced" | "deep";
-  retryable: boolean;
-  error_code: string | null;
-  error_message: string | null;
-  expires_at: string;
-  started_at: string;
-  updated_at: string;
-}
 
 export interface SuperDocsJobPage { packet_id: string; items: SuperDocsJob[]; }
 
@@ -428,9 +376,10 @@ export const startSuperDocsEdit = (
   documentId: string,
   instruction: string,
   modelTier: "core" | "turbo" | "pro" | "max",
+  idempotencyKey: string,
 ) => requestJson<SuperDocsJob>(`/packets/${encodeURIComponent(packetId)}/superdocs/jobs`, {
   method: "POST",
-  headers: { "Content-Type": "application/json", "Idempotency-Key": `superdocs-${crypto.randomUUID()}` },
+  headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
   body: JSON.stringify({ document_id: documentId, instruction, model_tier: modelTier,
     thinking_depth: modelTier === "max" ? "deep" : "balanced" }),
 });
@@ -445,10 +394,11 @@ export const decideSuperDocsJob = (
   packetId: string,
   job: Pick<SuperDocsJob, "id" | "version" | "changes">,
   decisions: { change_id: string; decision: "APPROVE" | "REJECT"; reason?: string }[],
+  idempotencyKey: string,
 ) => requestJson<SuperDocsJob>(
   `/packets/${encodeURIComponent(packetId)}/superdocs/jobs/${encodeURIComponent(job.id)}/decisions`,
   { method: "POST", headers: { "Content-Type": "application/json", "If-Match": `"${String(job.version)}"`,
-      "Idempotency-Key": `superdocs-decision-${crypto.randomUUID()}` },
+      "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ changes: decisions }) },
 );
 

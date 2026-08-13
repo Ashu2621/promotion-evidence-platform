@@ -120,6 +120,13 @@ def _packet_from_row(row: Mapping[str, Any] | RowMapping) -> PacketResponse:
         rubric_version_id=str(row["rubric_public_id"]),
         status=PacketStatus(str(row["status"])),
         version=int(row["version"]),
+        coverage=CoverageSummary(
+            covered=int(row["coverage_covered"]),
+            weak=int(row["coverage_weak"]),
+            missing=int(row["coverage_missing"]),
+            conflicting=int(row["coverage_conflicting"]),
+        ),
+        pending_reviews=int(row["pending_reviews"]),
         current_document_id=(
             str(row["current_document_id"]) if row["current_document_id"] else None
         ),
@@ -131,10 +138,45 @@ def _packet_from_row(row: Mapping[str, Any] | RowMapping) -> PacketResponse:
 _PACKET_SELECT = """
     SELECT p.public_id, p.title, p.target_role, p.target_level, p.status, p.version,
            p.current_document_id, p.created_at, p.updated_at,
-           t.public_id AS template_public_id, r.public_id AS rubric_public_id
+           t.public_id AS template_public_id, r.public_id AS rubric_public_id,
+           COALESCE(cov.covered, 0) AS coverage_covered,
+           COALESCE(cov.weak, 0) AS coverage_weak,
+           COALESCE(cov.missing, 0) AS coverage_missing,
+           COALESCE(cov.conflicting, 0) AS coverage_conflicting,
+           COALESCE(pending.count, 0) AS pending_reviews
     FROM packet.packets p
     JOIN catalog.template_versions t ON t.id = p.template_version_id
     JOIN catalog.rubric_versions r ON r.id = p.rubric_version_id
+    LEFT JOIN LATERAL (
+        SELECT
+            count(*) FILTER (WHERE criterion.conflicts > 0) AS conflicting,
+            count(*) FILTER (WHERE criterion.conflicts = 0
+                AND criterion.approved >= criterion.minimum_approved_evidence) AS covered,
+            count(*) FILTER (WHERE criterion.conflicts = 0
+                AND criterion.approved < criterion.minimum_approved_evidence
+                AND criterion.available > 0) AS weak,
+            count(*) FILTER (WHERE criterion.conflicts = 0
+                AND criterion.approved < criterion.minimum_approved_evidence
+                AND criterion.available = 0) AS missing
+        FROM (
+            SELECT c.id, c.minimum_approved_evidence,
+                   count(m.id) FILTER (WHERE m.status='APPROVED'
+                       AND m.stance='SUPPORTING') AS approved,
+                   count(m.id) FILTER (WHERE m.status IN ('PROPOSED','APPROVED')) AS available,
+                   count(m.id) FILTER (WHERE m.status IN ('PROPOSED','APPROVED')
+                       AND m.stance='CONFLICTING') AS conflicts
+            FROM catalog.rubric_criteria c
+            LEFT JOIN ingestion.criterion_evidence_mappings m
+              ON m.criterion_id=c.id AND m.packet_id=p.id AND m.tenant_id=p.tenant_id
+              AND m.status <> 'SUPERSEDED'
+            WHERE c.tenant_id=p.tenant_id AND c.rubric_version_id=p.rubric_version_id
+            GROUP BY c.id, c.minimum_approved_evidence
+        ) criterion
+    ) cov ON true
+    LEFT JOIN LATERAL (
+        SELECT count(*) FROM review.review_items ri
+        WHERE ri.tenant_id=p.tenant_id AND ri.packet_id=p.id AND ri.status='PENDING'
+    ) pending ON true
 """
 
 
@@ -223,7 +265,7 @@ class PacketRepository:
             clauses.append("p.status = :status")
             parameters["status"] = status.value
         if query:
-            clauses.append("p.title ILIKE :query ESCAPE '\\\\'")
+            clauses.append("p.title ILIKE :query ESCAPE '\\'")
             escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             parameters["query"] = f"%{escaped}%"
         if cursor is not None:
@@ -369,7 +411,14 @@ async def list_packets(
     status: PacketStatus | None = None,
     query: Annotated[str | None, Query(max_length=120)] = None,
 ) -> PacketPage:
-    codec = CursorCodec(settings.demo_auth_secret.get_secret_value())
+    try:
+        codec = CursorCodec(settings.cursor_secret)
+    except ValueError as exc:
+        raise ApiError(
+            status_code=503,
+            code="CURSOR_SIGNING_NOT_CONFIGURED",
+            message="Pagination signing is not configured.",
+        ) from exc
     decoded_cursor = codec.decode(cursor) if cursor else None
     items, has_more = await _repository.list(
         session,
@@ -409,9 +458,44 @@ async def get_packet_status(
     context: Annotated[AuthContext, require_scopes("packets:read")],
 ) -> PacketStatusResponse:
     packet = await _repository.get(session, context.tenant_id, packet_id)
+    active_rows = (
+        await session.execute(
+            text(
+                """
+                SELECT j.public_id AS id, 'EVIDENCE_PROCESSING' AS kind,
+                       j.state AS status, j.updated_at
+                FROM ingestion.processing_jobs j
+                JOIN packet.packets p ON p.id=j.packet_id
+                WHERE j.tenant_id=:tenant AND p.public_id=:packet
+                  AND j.state IN ('QUEUED','RUNNING')
+                UNION ALL
+                SELECT j.public_id AS id, 'SUPERDOCS' AS kind,
+                       j.status, j.updated_at
+                FROM document.superdocs_jobs j
+                JOIN packet.packets p ON p.id=j.packet_id
+                WHERE j.tenant_id=:tenant AND p.public_id=:packet
+                  AND j.status IN ('STARTING','PENDING','IN_PROGRESS','AWAITING_APPROVAL',
+                    'SUBMITTING_DECISION','SUBMITTING_CONTINUATION','CANCELLING')
+                ORDER BY updated_at DESC LIMIT 20
+                """
+            ),
+            {"tenant": context.tenant_id, "packet": packet_id},
+        )
+    ).mappings().all()
     return PacketStatusResponse(
         packet_id=packet.id,
         status=packet.status,
         version=packet.version,
+        coverage=packet.coverage,
+        pending_reviews=packet.pending_reviews,
+        active_work=[
+            {
+                "id": str(row["id"]),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "updated_at": row["updated_at"].isoformat(),
+            }
+            for row in active_rows
+        ],
         updated_at=packet.updated_at,
     )

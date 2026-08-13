@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -15,12 +16,16 @@ class PacketCursor:
 
 
 class CursorCodec:
-    def __init__(self, secret: str) -> None:
+    def __init__(self, secret: str, *, ttl_seconds: int = 3600) -> None:
+        if len(secret.encode("utf-8")) < 24:
+            raise ValueError("Cursor signing secret must contain at least 24 bytes")
         self._secret = secret.encode("utf-8")
+        self._ttl_seconds = ttl_seconds
 
     def encode(self, cursor: PacketCursor) -> str:
         payload = json.dumps(
-            {"v": 1, "updated_at": cursor.updated_at.isoformat(), "id": cursor.public_id},
+            {"v": 1, "updated_at": cursor.updated_at.isoformat(), "id": cursor.public_id,
+             "exp": int(time.time()) + self._ttl_seconds},
             separators=(",", ":"),
         ).encode("utf-8")
         body = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
@@ -41,6 +46,8 @@ class CursorCodec:
             payload = json.loads(decoded)
             if payload.get("v") != 1:
                 raise ValueError("unknown version")
+            if int(payload["exp"]) <= int(time.time()):
+                raise ValueError("cursor expired")
             return PacketCursor(
                 updated_at=datetime.fromisoformat(str(payload["updated_at"])),
                 public_id=str(payload["id"]),

@@ -135,6 +135,21 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(52px, 7vw,
 .proposalCard .rejectButton { background: #8b463d; }
 .exportCard a { color: #315521; font-weight: 750; }
 .superdocsPanel { background: #11251e; border-radius: 16px; color: #fff; margin-top: 28px; padding: 22px; }
+.chatShortcut { background: #c9ef78; border-radius: 999px; color: #17201c; font-size: 12px; font-weight: 800; padding: 9px 13px; text-decoration: none; }
+.chatIntro, .chatNotice { color: #c8d1cc; max-width: 780px; }
+.emptyConversation { border: 1px dashed #617069; border-radius: 12px; color: #c8d1cc; margin-top: 18px; padding: 16px; }
+.chatHistory { display: grid; gap: 16px; margin-top: 20px; max-height: 440px; overflow: auto; padding-right: 5px; }
+.chatTurn { display: grid; gap: 8px; }
+.chatBubble { border-radius: 14px; max-width: min(78%, 720px); padding: 12px 14px; }
+.chatBubble strong { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+.chatBubble p { margin: 5px 0 0; }
+.chatBubbleUser { background: #f7f4ed; color: #17201c; justify-self: end; }
+.chatBubbleAssistant { background: #263b33; color: #fff; justify-self: start; }
+.proposalDecision { display: grid; gap: 9px; }
+.proposalDecision label { display: grid; font-size: 12px; gap: 5px; }
+.proposalDecision textarea { border: 1px solid #cac3b6; border-radius: 8px; font: inherit; padding: 8px; resize: vertical; }
+.editorConflict { background: #fff3cf; border: 1px solid #ba8b21; border-radius: 10px; color: #382b0e; margin: 12px; padding: 12px; }
+.pagination { display: flex; gap: 8px; margin-top: 12px; }
 .superdocsHeading { align-items: center; display: flex; gap: 20px; justify-content: space-between; }
 .superdocsHeading span { color: #c9ef78; font-size: 10px; font-weight: 850; letter-spacing: .1em; text-transform: uppercase; }
 .superdocsHeading h4 { color: #fff; font-family: Georgia, serif; font-size: 25px; font-weight: 500; margin: 5px 0 0; }

@@ -36,6 +36,21 @@ class IdempotencyRepository:
         digest: bytes,
     ) -> Reservation:
         async with session.begin():
+            # Opportunistically sweep a bounded batch on every reservation. The
+            # indexed expiry column now both reclaims crashed PENDING work and
+            # bounds completed replay storage without a separate privileged job.
+            await session.execute(
+                text(
+                    """
+                    DELETE FROM platform.idempotency_records
+                    WHERE id IN (
+                        SELECT id FROM platform.idempotency_records
+                        WHERE expires_at <= clock_timestamp()
+                        ORDER BY expires_at LIMIT 1000
+                    )
+                    """
+                ),
+            )
             inserted = await session.execute(
                 text(
                     """

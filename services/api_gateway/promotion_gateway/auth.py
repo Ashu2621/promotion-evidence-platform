@@ -9,7 +9,7 @@ from uuid import UUID
 
 import anyio
 import jwt
-from fastapi import APIRouter, Cookie, Depends, Header, Response, params
+from fastapi import APIRouter, Depends, Header, Request, Response, params
 from jwt import InvalidTokenError, PyJWKClient
 from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 from pydantic import BaseModel, ConfigDict
@@ -103,6 +103,12 @@ def _issue_session(context: AuthContext, settings: Settings) -> str:
 
 
 def _read_session(token: str, settings: Settings) -> AuthContext:
+    if len(settings.demo_auth_secret.get_secret_value().encode("utf-8")) < 24:
+        raise ApiError(
+            status_code=503,
+            code="DEMO_AUTH_NOT_CONFIGURED",
+            message="Local demo authentication is not safely configured.",
+        )
     try:
         encoded, supplied_signature = token.split(".", 1)
         secret = settings.demo_auth_secret.get_secret_value().encode("utf-8")
@@ -264,10 +270,10 @@ async def create_demo_session(
 
 
 async def get_auth_context(
+    request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
     session: Annotated[AsyncSession, Depends(get_session)],
     authorization: Annotated[str | None, Header()] = None,
-    promotion_session: Annotated[str | None, Cookie()] = None,
 ) -> AuthContext:
     if authorization is not None:
         scheme, separator, token = authorization.partition(" ")
@@ -279,6 +285,7 @@ async def get_auth_context(
             )
         return await _read_oidc_context(token.strip(), settings, session)
     if settings.app_env in {"local", "test"} and settings.demo_auth_enabled:
+        promotion_session = request.cookies.get(settings.session_cookie_name)
         if promotion_session is None:
             raise ApiError(
                 status_code=401,
@@ -318,5 +325,5 @@ async def get_current_session(
         persona=context.persona,
         display_name=context.display_name,
         scopes=sorted(context.scopes),
-        expires_in_seconds=context.expires_in_seconds or settings.demo_session_ttl_seconds,
+        expires_in_seconds=max(0, context.expires_in_seconds),
     )

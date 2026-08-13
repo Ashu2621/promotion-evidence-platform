@@ -36,6 +36,10 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
     "Improve clarity and executive tone without changing any factual claim, citation marker, or evidence quote.",
   );
   const [modelTier, setModelTier] = useState<"core" | "pro" | "max">("pro");
+  const [startKey, setStartKey] = useState(() => `superdocs-${crypto.randomUUID()}`);
+  const [providerDecisionKey, setProviderDecisionKey] = useState(
+    () => `superdocs-decision-${crypto.randomUUID()}`,
+  );
   const [reviewDecisions, setReviewDecisions] = useState<Record<string, {
     decision?: "APPROVE" | "REJECT"; reason: string;
   }>>({});
@@ -47,28 +51,39 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
     onRefresh(),
   ]); };
   const start = useMutation({ mutationFn: () => startSuperDocsEdit(
-    packetId, documentId, instruction, modelTier,
-  ), onSuccess: refreshAll });
+    packetId, documentId, instruction, modelTier, startKey,
+  ), onSuccess: async () => {
+    setStartKey(`superdocs-${crypto.randomUUID()}`);
+    await refreshAll();
+  } });
   const refresh = useMutation({ mutationFn: (value: SuperDocsJob) =>
     refreshSuperDocsJob(packetId, value.id), onSuccess: refreshAll });
-  const decide = useMutation({ mutationFn: ({ value, decisions }: {
+  const decide = useMutation({ mutationFn: ({ value, decisions, idempotencyKey }: {
     value: SuperDocsJob;
     decisions: { change_id: string; decision: "APPROVE" | "REJECT"; reason?: string }[];
-  }) => decideSuperDocsJob(packetId, value, decisions), onSuccess: refreshAll });
+    idempotencyKey: string;
+  }) => decideSuperDocsJob(packetId, value, decisions, idempotencyKey), onSuccess: refreshAll });
   const continuation = useMutation({ mutationFn: ({ value, shouldContinue }: {
     value: SuperDocsJob; shouldContinue: boolean;
   }) => continueSuperDocsJob(packetId, value, shouldContinue), onSuccess: refreshAll });
 
   useEffect(() => {
-    if (!job || !activeStatuses.has(job.status) || job.status === "AWAITING_APPROVAL") return;
-    const timer = globalThis.setTimeout(() => refresh.mutate(job), 2500);
+    if (!job || !activeStatuses.has(job.status) || job.status === "AWAITING_APPROVAL"
+      || Date.now() - Date.parse(job.updated_at) > 120_000) return;
+    const elapsed = Math.max(0, Date.now() - Date.parse(job.updated_at));
+    const timer = globalThis.setTimeout(
+      () => refresh.mutate(job), Math.min(15_000, 2500 + elapsed / 10),
+    );
     return () => globalThis.clearTimeout(timer);
   }, [job?.id, job?.status, job?.version]);
 
   const reviewKey = job
     ? `${job.id}:${String(job.approval_round)}:${job.changes.map((item) => item.change_id).join(",")}`
     : "none";
-  useEffect(() => setReviewDecisions({}), [reviewKey]);
+  useEffect(() => {
+    setReviewDecisions({});
+    setProviderDecisionKey(`superdocs-decision-${crypto.randomUUID()}`);
+  }, [reviewKey]);
 
   const reviewComplete = job !== undefined && job.changes.length > 0 && job.changes.every((change) => {
     const item = reviewDecisions[change.change_id];
@@ -88,15 +103,33 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
           ...(item.decision === "REJECT" ? { reason: item.reason.trim() } : {}),
         };
       }),
+      idempotencyKey: providerDecisionKey,
     });
   };
 
   const error = jobs.error ?? start.error ?? refresh.error ?? decide.error ?? continuation.error;
-  return <section className="superdocsPanel" aria-label="Live SuperDocs review">
+  const jobStalled = job !== undefined && activeStatuses.has(job.status)
+    && job.status !== "AWAITING_APPROVAL"
+    && Date.now() - Date.parse(job.updated_at) > 120_000;
+  const conversation = [...(jobs.data?.items ?? [])].reverse();
+  return <section className="superdocsPanel" id="superdocs-chat" aria-label="SuperDocs chat">
     <div className="superdocsHeading"><div><span>Phase 5 · Live provider</span>
-      <h4>Evidence-safe document editing</h4></div>
+      <h4>Chat with SuperDocs</h4></div>
       <strong>{configured ? "Backend connected" : "Credential required"}</strong></div>
-    {!configured && <p>Configure the backend development key to enable live editing.</p>}
+    <p className="chatIntro">Ask SuperDocs to improve the controlled draft. Every suggested edit remains pending until a reviewer explicitly approves or rejects it.</p>
+    {!configured && <p>Configure the backend development key to enable chat. The editor remains available in local verified mode.</p>}
+    {configured && jobs.isPending && <p>Loading conversation…</p>}
+    {configured && conversation.length === 0 && !jobs.isPending &&
+      <p className="emptyConversation">No messages yet. Start with an editing instruction below.</p>}
+    {conversation.length > 0 && <div className="chatHistory" aria-label="SuperDocs conversation history">
+      {conversation.map((item) => <article className="chatTurn" key={item.id}>
+        <div className="chatBubble chatBubbleUser"><strong>You</strong><p>{item.instruction}</p></div>
+        <div className="chatBubble chatBubbleAssistant"><strong>SuperDocs · {item.status.replaceAll("_", " ")}</strong>
+          <p>{item.error_message ?? item.progress_message ??
+            (item.status === "COMPLETED" ? "The approved document changes were applied." :
+              `${String(item.changes.length)} proposed change(s) are available.`)}</p></div>
+      </article>)}
+    </div>}
     {configured && documentStatus === "IN_REVIEW" && persona === "employee" &&
       (!job || !activeStatuses.has(job.status)) &&
       <div className="superdocsComposer"><label>Editing instruction
@@ -108,7 +141,11 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
           <option value="max">Maximum</option></select></label>
         <button type="button" onClick={() => start.mutate()}
           disabled={start.isPending || instruction.trim().length < 10}>
-          {start.isPending ? "Starting…" : "Start SuperDocs review"}</button></div>}
+          {start.isPending ? "Sending…" : "Send to SuperDocs"}</button></div>}
+    {configured && documentStatus !== "IN_REVIEW" &&
+      <p className="chatNotice">Chat is read-only because this document is {documentStatus.replaceAll("_", " ").toLowerCase()}.</p>}
+    {configured && documentStatus === "IN_REVIEW" && persona !== "employee" &&
+      <p className="chatNotice">Reviewer mode can decide proposed changes. Switch to employee mode to send a new editing instruction.</p>}
     {job && <div className="superdocsJob"><div className="jobStatus"><span>{job.status}</span>
       <span>Round {String(job.approval_round)}</span><span>{String(job.progress)}%</span></div>
       {job.progress_message && <p>{job.progress_message}</p>}
@@ -158,6 +195,7 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
       {activeStatuses.has(job.status) && job.status !== "AWAITING_APPROVAL" &&
         <button type="button" onClick={() => refresh.mutate(job)} disabled={refresh.isPending}>
           {refresh.isPending ? "Checking…" : "Check now"}</button>}
+      {jobStalled && <p className="formError" role="alert">Automatic polling paused because the provider has not advanced for two minutes. Use Check now to retry safely.</p>}
     </div>}
     {error && <p className="formError" role="alert">{message(error)}</p>}
   </section>;
@@ -165,25 +203,37 @@ function SuperDocsPanel({ packetId, documentId, documentStatus, persona, configu
 
 export default function DocumentWorkspace({ packetId, persona }: { packetId: string; persona: string }) {
   const client = useQueryClient();
+  const [proposalReasons, setProposalReasons] = useState<Record<string, string>>({});
   const documents = useQuery({ queryKey: ["documents", packetId],
     queryFn: ({ signal }) => listDocuments(packetId, signal) });
   const refresh = async () => { await Promise.all([
     client.invalidateQueries({ queryKey: ["documents", packetId] }),
     client.invalidateQueries({ queryKey: ["packets"] }),
   ]); };
-  const generate = useMutation({ mutationFn: () => generateDocument(packetId), onSuccess: refresh });
-  const decision = useMutation({ mutationFn: ({ proposal, value }: { proposal: DocumentProposal; value: "APPROVE" | "REJECT" }) =>
-    decideDocumentProposal(packetId, proposal, value), onSuccess: refresh });
-  const exportFile = useMutation({ mutationFn: (format: "DOCX" | "PDF") =>
-    createDocumentExport(packetId, format), onSuccess: refresh });
+  const generate = useMutation({ mutationFn: (idempotencyKey: string) =>
+    generateDocument(packetId, idempotencyKey), onSuccess: refresh });
+  const decision = useMutation({ mutationFn: ({ proposal, value, reason, idempotencyKey }: {
+    proposal: DocumentProposal; value: "APPROVE" | "REJECT"; reason: string | undefined;
+    idempotencyKey: string;
+  }) => decideDocumentProposal(packetId, proposal, value, reason, idempotencyKey),
+  onSuccess: refresh });
+  const exportFile = useMutation({ mutationFn: ({ format, idempotencyKey }: {
+    format: "DOCX" | "PDF"; idempotencyKey: string;
+  }) => createDocumentExport(packetId, format, idempotencyKey), onSuccess: refresh });
   const document = documents.data?.items[0];
   const error = generate.error ?? decision.error ?? exportFile.error;
   return <section className="documentWorkspace" aria-label="Controlled document and export">
     <div className="reviewHeader"><div><p className="eyebrow">Phase 4 · Verified document</p>
       <h3>Controlled draft, proposals and export</h3></div>
       <span className="sessionBadge">{document?.provider_configured ? "SuperDocs ready" : "Local verified mode"}</span></div>
-    {!document && persona === "employee" && <button type="button" onClick={() => generate.mutate()} disabled={generate.isPending}>
-      {generate.isPending ? "Generating…" : "Generate from approved claims"}</button>}
+    {!document && <section className="superdocsPanel" id="superdocs-chat" aria-label="SuperDocs chat">
+      <div className="superdocsHeading"><div><span>Phase 5 · Live provider</span><h4>Chat with SuperDocs</h4></div>
+        <strong>Draft required</strong></div>
+      <p>Generate the controlled draft first. Chat will open here and preserve every request and review decision.</p>
+      {persona === "employee" && <button type="button"
+        onClick={() => generate.mutate(`document-generate-${packetId}-initial`)} disabled={generate.isPending}>
+        {generate.isPending ? "Generating…" : "Generate draft and open chat"}</button>}
+    </section>}
     {!document && persona !== "employee" && <p>Employee must generate the controlled draft.</p>}
     {document && <><SuperDocsPanel packetId={packetId} documentId={document.id}
       documentStatus={document.status} persona={persona} configured={document.provider_configured}
@@ -191,19 +241,30 @@ export default function DocumentWorkspace({ packetId, persona }: { packetId: str
       <EditorWorkspace packetId={packetId} documentId={document.id}
         editable={persona === "employee" && document.status === "IN_REVIEW"} />
       {persona === "employee" && document.status === "APPROVED" && <button type="button"
-        onClick={() => generate.mutate()} disabled={generate.isPending}>
+        onClick={() => generate.mutate(`document-generate-${packetId}-${String(document.version)}`)} disabled={generate.isPending}>
         {generate.isPending ? "Creating revision…" : "Create controlled revision"}</button>}
       <div className="documentColumns"><div><h4>{document.title}</h4>
       <p>{document.status} · v{String(document.version)} · {String(document.claim_count)} claim(s)</p>
       {document.proposals.map((proposal) => <article className="proposalCard" key={proposal.id}>
         <span>{proposal.citation_marker} · {proposal.section_key} · {proposal.status}</span>
         <p>{proposal.proposed_text}</p>{persona === "reviewer" && proposal.status === "PENDING" &&
-        <div><button type="button" onClick={() => decision.mutate({ proposal, value: "APPROVE" })}>Approve</button>
-          <button className="rejectButton" type="button" onClick={() => decision.mutate({ proposal, value: "REJECT" })}>Reject</button></div>}
+        <div className="proposalDecision"><label>Rejection reason
+          <textarea rows={2} minLength={3} maxLength={1000}
+            value={proposalReasons[proposal.id] ?? ""}
+            onChange={(event) => setProposalReasons((current) => ({ ...current,
+              [proposal.id]: event.target.value }))} /></label>
+          <div><button type="button" onClick={() => decision.mutate({ proposal, value: "APPROVE", reason: undefined,
+            idempotencyKey: `document-decision-${proposal.id}-${String(proposal.version)}-approve` })}>Approve</button>
+          <button className="rejectButton" type="button" disabled={(proposalReasons[proposal.id] ?? "").trim().length < 3}
+            onClick={() => decision.mutate({ proposal, value: "REJECT",
+              reason: proposalReasons[proposal.id]?.trim(),
+              idempotencyKey: `document-decision-${proposal.id}-${String(proposal.version)}-reject` })}>Reject</button></div></div>}
       </article>)}</div><div><h4>Verified exports</h4>
       {persona === "employee" && document.status === "APPROVED" && <div className="roleActions">
-        <button type="button" onClick={() => exportFile.mutate("DOCX")}>Create DOCX</button>
-        <button type="button" onClick={() => exportFile.mutate("PDF")}>Create PDF</button></div>}
+        <button type="button" onClick={() => exportFile.mutate({ format: "DOCX",
+          idempotencyKey: `export-${document.id}-docx` })}>Create DOCX</button>
+        <button type="button" onClick={() => exportFile.mutate({ format: "PDF",
+          idempotencyKey: `export-${document.id}-pdf` })}>Create PDF</button></div>}
       {document.exports.map((item) => <article className="exportCard" key={item.id}>
         <strong>{item.format} · {item.status}</strong>{item.download_url &&
         <a href={`http://127.0.0.1:8000${item.download_url}`}>Download {item.filename}</a>}</article>)}</div></div></>}

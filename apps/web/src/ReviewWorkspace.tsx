@@ -35,8 +35,10 @@ export default function ReviewWorkspace({
     queryFn: ({ signal }) => listPacketClaims(packetId, signal),
   });
   const decision = useMutation({
-    mutationFn: ({ review, value }: { review: ReviewItem; value: "APPROVE" | "REJECT" }) =>
-      decideReview(packetId, review, value, value === "REJECT" ? reason : undefined),
+    mutationFn: ({ review, value, idempotencyKey }: { review: ReviewItem;
+      value: "APPROVE" | "REJECT"; idempotencyKey: string }) =>
+      decideReview(packetId, review, value, value === "REJECT" ? reason : undefined,
+        idempotencyKey),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["coverage", packetId] }),
@@ -100,7 +102,8 @@ export default function ReviewWorkspace({
                 <div>
                   <button
                     type="button"
-                    onClick={() => decision.mutate({ review: item, value: "APPROVE" })}
+                    onClick={() => decision.mutate({ review: item, value: "APPROVE",
+                      idempotencyKey: `review-${item.id}-${String(item.version)}-approve` })}
                     disabled={decision.isPending}
                   >
                     Approve
@@ -108,7 +111,8 @@ export default function ReviewWorkspace({
                   <button
                     className="rejectButton"
                     type="button"
-                    onClick={() => decision.mutate({ review: item, value: "REJECT" })}
+                    onClick={() => decision.mutate({ review: item, value: "REJECT",
+                      idempotencyKey: `review-${item.id}-${String(item.version)}-reject` })}
                     disabled={decision.isPending || reason.trim().length < 3}
                   >
                     Reject

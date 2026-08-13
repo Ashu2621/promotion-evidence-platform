@@ -1,9 +1,12 @@
+import logging
 from collections.abc import Mapping
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+
+_logger = logging.getLogger("promotion.errors")
 
 
 class ErrorDetail(BaseModel):
@@ -81,6 +84,30 @@ async def validation_error_handler(request: Request, exc: Exception) -> JSONResp
     )
     return JSONResponse(
         status_code=422,
+        content=envelope.model_dump(mode="json"),
+        media_type="application/problem+json",
+        headers={"X-Request-ID": request_id},
+    )
+
+
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", "unknown")
+    _logger.exception(
+        "unhandled request failure",
+        exc_info=exc,
+        extra={"event": "unhandled_request_failure", "request_id": request_id},
+    )
+    envelope = ErrorEnvelope(
+        error=ErrorDetail(
+            code="INTERNAL_SERVER_ERROR",
+            message="The server could not complete the request.",
+            retryable=True,
+            suggested_action="retry_request",
+            request_id=request_id,
+        )
+    )
+    return JSONResponse(
+        status_code=500,
         content=envelope.model_dump(mode="json"),
         media_type="application/problem+json",
         headers={"X-Request-ID": request_id},

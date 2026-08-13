@@ -18,14 +18,19 @@ async def metrics(
     if not settings.metrics_enabled:
         raise ApiError(status_code=404, code="METRICS_DISABLED", message="Metrics are disabled.")
     expected = settings.metrics_bearer_token.get_secret_value()
-    if expected:
-        scheme, separator, supplied = (authorization or "").partition(" ")
-        if separator != " " or scheme.lower() != "bearer" or not hmac.compare_digest(
-            supplied, expected
-        ):
-            raise ApiError(
-                status_code=401,
-                code="METRICS_AUTHENTICATION_REQUIRED",
-                message="Metrics authentication is required.",
-            )
+    if not expected:
+        raise ApiError(
+            status_code=503,
+            code="METRICS_AUTHENTICATION_NOT_CONFIGURED",
+            message="Metrics authentication is not configured.",
+        )
+    scheme, separator, supplied = (authorization or "").partition(" ")
+    if separator != " " or scheme.lower() != "bearer" or not hmac.compare_digest(
+        supplied, expected
+    ):
+        raise ApiError(
+            status_code=401,
+            code="METRICS_AUTHENTICATION_REQUIRED",
+            message="Metrics authentication is required.",
+        )
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

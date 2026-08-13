@@ -14,7 +14,7 @@ from promotion_gateway.auth import AuthContext, require_scopes
 from promotion_gateway.config import Settings, get_settings
 from promotion_gateway.database import get_session
 from promotion_gateway.errors import ApiError
-from promotion_gateway.vector_search import TenantSafeVectorSearch
+from promotion_gateway.vector_search import get_vector_search
 
 router = APIRouter(prefix="/packets/{packet_id}/evidence", tags=["Evidence"])
 
@@ -42,6 +42,7 @@ class EvidenceChunkPage(BaseModel):
 
     items: list[EvidenceChunkResponse]
     has_more: bool
+    next_cursor: str | None
 
 
 class EvidenceProcessingSummary(BaseModel):
@@ -112,6 +113,7 @@ async def list_evidence_chunks(
     context: Annotated[AuthContext, require_scopes("artifacts:read")],
     artifact_version_id: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    cursor: Annotated[str | None, Query(pattern=r"^chk_[A-Za-z0-9_-]{6,64}$")] = None,
 ) -> EvidenceChunkPage:
     internal_packet_id = await _packet_internal_id(session, context.tenant_id, packet_id)
     parameters: dict[str, Any] = {
@@ -119,8 +121,28 @@ async def list_evidence_chunks(
         "packet_internal_id": internal_packet_id,
         "limit": limit + 1,
     }
-    if artifact_version_id:
-        parameters["artifact_version_id"] = artifact_version_id
+    cursor_row = None
+    if cursor:
+        cursor_row = (
+            await session.execute(
+                text(
+                    """
+                    SELECT v.created_at, c.ordinal, c.public_id
+                    FROM ingestion.evidence_chunks c
+                    JOIN ingestion.artifact_versions v ON v.id=c.artifact_version_id
+                    WHERE c.tenant_id=:tenant_id AND c.packet_id=:packet_internal_id
+                      AND c.public_id=:cursor
+                    """
+                ),
+                parameters | {"cursor": cursor},
+            )
+        ).mappings().one_or_none()
+        if cursor_row is None:
+            raise ApiError(
+                status_code=400,
+                code="INVALID_EVIDENCE_CURSOR",
+                message="The evidence pagination cursor is invalid.",
+            )
     rows = (
         await session.execute(
             text(
@@ -139,15 +161,32 @@ async def list_evidence_chunks(
                     CAST(:artifact_version_id AS text) IS NULL
                     OR v.public_id=CAST(:artifact_version_id AS text)
                   )
-                ORDER BY v.created_at DESC, c.ordinal LIMIT :limit
+                  AND (
+                    CAST(:cursor_created AS timestamptz) IS NULL
+                    OR v.created_at < CAST(:cursor_created AS timestamptz)
+                    OR (v.created_at = CAST(:cursor_created AS timestamptz)
+                        AND c.ordinal > CAST(:cursor_ordinal AS integer))
+                    OR (v.created_at = CAST(:cursor_created AS timestamptz)
+                        AND c.ordinal = CAST(:cursor_ordinal AS integer)
+                        AND c.public_id > CAST(:cursor_id AS text))
+                  )
+                ORDER BY v.created_at DESC, c.ordinal, c.public_id LIMIT :limit
                 """
             ),
-            parameters | {"artifact_version_id": artifact_version_id},
+            parameters | {
+                "artifact_version_id": artifact_version_id,
+                "cursor_created": cursor_row["created_at"] if cursor_row else None,
+                "cursor_ordinal": cursor_row["ordinal"] if cursor_row else None,
+                "cursor_id": cursor_row["public_id"] if cursor_row else None,
+            },
         )
     ).mappings().all()
+    items = [_chunk_from_row(row) for row in rows[:limit]]
+    has_more = len(rows) > limit
     return EvidenceChunkPage(
-        items=[_chunk_from_row(row) for row in rows[:limit]],
-        has_more=len(rows) > limit,
+        items=items,
+        has_more=has_more,
+        next_cursor=items[-1].id if has_more and items else None,
     )
 
 
@@ -202,7 +241,7 @@ async def search_evidence(
     limit: Annotated[int, Query(ge=1, le=20)] = 8,
 ) -> EvidenceSearchResponse:
     internal_packet_id = await _packet_internal_id(session, context.tenant_id, packet_id)
-    searcher = TenantSafeVectorSearch(settings)
+    searcher = get_vector_search(settings)
     hits = await anyio.to_thread.run_sync(
         lambda: searcher.search(
             tenant_id=context.tenant_id,

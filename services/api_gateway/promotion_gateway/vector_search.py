@@ -7,6 +7,8 @@ from qdrant_client import QdrantClient, models
 
 from promotion_gateway.config import Settings
 
+_clients: dict[tuple[str, str, str, int, str], "TenantSafeVectorSearch"] = {}
+
 
 @dataclass(frozen=True, slots=True)
 class SearchHit:
@@ -33,6 +35,12 @@ class TenantSafeVectorSearch:
             )
         self._collection = settings.qdrant_evidence_collection
         self._dimensions = settings.evidence_embedding_dimensions
+
+    def ready(self) -> None:
+        self._client.get_collections()
+
+    def close(self) -> None:
+        self._client.close()
 
     def search(
         self,
@@ -69,3 +77,24 @@ class TenantSafeVectorSearch:
             if isinstance(chunk_id, str):
                 hits.append(SearchHit(chunk_public_id=chunk_id, score=float(point.score)))
         return hits
+
+
+def get_vector_search(settings: Settings) -> TenantSafeVectorSearch:
+    key = (
+        settings.qdrant_url,
+        settings.qdrant_api_key.get_secret_value(),
+        settings.qdrant_evidence_collection,
+        settings.evidence_embedding_dimensions,
+        settings.app_env,
+    )
+    searcher = _clients.get(key)
+    if searcher is None:
+        searcher = TenantSafeVectorSearch(settings)
+        _clients[key] = searcher
+    return searcher
+
+
+def close_vector_search_clients() -> None:
+    for client in _clients.values():
+        client.close()
+    _clients.clear()

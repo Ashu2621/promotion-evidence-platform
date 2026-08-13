@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createPacket,
@@ -26,6 +26,13 @@ export default function PacketWorkspace() {
   const [targetRole, setTargetRole] = useState("Staff Engineer");
   const [targetLevel, setTargetLevel] = useState("L6");
   const [file, setFile] = useState<File | null>(null);
+  const [createKey, setCreateKey] = useState(() => `packet-${crypto.randomUUID()}`);
+  const [uploadKey, setUploadKey] = useState(() => `artifact-${crypto.randomUUID()}`);
+  const [packetCursor, setPacketCursor] = useState<string | undefined>();
+  const [packetHistory, setPacketHistory] = useState<(string | undefined)[]>([]);
+  const [chunkCursor, setChunkCursor] = useState<string | undefined>();
+  const [chunkHistory, setChunkHistory] = useState<(string | undefined)[]>([]);
+  const processingStartedAt = useRef<number | null>(null);
   const productionAuth = productionAuthEnabled();
 
   const session = useQuery({
@@ -34,8 +41,8 @@ export default function PacketWorkspace() {
     retry: false,
   });
   const packets = useQuery({
-    queryKey: ["packets"],
-    queryFn: ({ signal }) => listPackets(signal),
+    queryKey: ["packets", packetCursor],
+    queryFn: ({ signal }) => listPackets(packetCursor, signal),
     enabled: session.isSuccess,
   });
   const artifacts = useQuery({
@@ -45,7 +52,10 @@ export default function PacketWorkspace() {
     refetchInterval: (query) =>
       query.state.data?.items.some((artifact) =>
         ["QUARANTINED", "SCANNING", "PARSING", "INDEXING"].includes(artifact.status),
-      ) ? 1500 : false,
+      ) && processingStartedAt.current !== null
+        && Date.now() - processingStartedAt.current < 120_000
+        ? Math.min(15_000, 1500 + (Date.now() - processingStartedAt.current) / 10)
+        : false,
   });
   const processing = useQuery({
     queryKey: ["evidence-processing", selectedPacket],
@@ -53,26 +63,38 @@ export default function PacketWorkspace() {
     enabled: selectedPacket !== null,
     refetchInterval: (query) => {
       const current = query.state.data;
-      return current && current.queued + current.running > 0 ? 1500 : false;
+      if (!current || current.queued + current.running === 0) {
+        processingStartedAt.current = null;
+        return false;
+      }
+      processingStartedAt.current ??= Date.now();
+      const elapsed = Date.now() - processingStartedAt.current;
+      return elapsed < 120_000 ? Math.min(15_000, 1500 + elapsed / 10) : false;
     },
   });
   const chunks = useQuery({
-    queryKey: ["evidence-chunks", selectedPacket],
-    queryFn: ({ signal }) => listEvidenceChunks(selectedPacket ?? "", signal),
+    queryKey: ["evidence-chunks", selectedPacket, chunkCursor],
+    queryFn: ({ signal }) => listEvidenceChunks(selectedPacket ?? "", chunkCursor, signal),
     enabled: selectedPacket !== null,
-    refetchInterval: processing.data && processing.data.queued + processing.data.running > 0
-      ? 1500
-      : false,
+    refetchInterval: () => {
+      if (!processing.data || processing.data.queued + processing.data.running === 0
+        || processingStartedAt.current === null) return false;
+      const elapsed = Date.now() - processingStartedAt.current;
+      return elapsed < 120_000 ? Math.min(15_000, 1500 + elapsed / 10) : false;
+    },
   });
   const activeProcessing = (processing.data?.queued ?? 0) + (processing.data?.running ?? 0);
+  const previousActiveProcessing = useRef(0);
   useEffect(() => {
-    if (!processing.data || activeProcessing > 0 || !selectedPacket) return;
+    const completed = previousActiveProcessing.current > 0 && activeProcessing === 0;
+    previousActiveProcessing.current = activeProcessing;
+    if (!completed || !selectedPacket) return;
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: ["artifacts", selectedPacket] }),
       queryClient.invalidateQueries({ queryKey: ["evidence-chunks", selectedPacket] }),
       queryClient.invalidateQueries({ queryKey: ["packets"] }),
     ]);
-  }, [activeProcessing, processing.data, queryClient, selectedPacket]);
+  }, [activeProcessing, queryClient, selectedPacket]);
   const login = useMutation({
     mutationFn: startDemoSession,
     onSuccess: async (data) => {
@@ -84,16 +106,18 @@ export default function PacketWorkspace() {
   const create = useMutation({
     mutationFn: createPacket,
     onSuccess: async (packet) => {
+      setCreateKey(`packet-${crypto.randomUUID()}`);
       setSelectedPacket(packet.id);
       await queryClient.invalidateQueries({ queryKey: ["packets"] });
     },
   });
   const upload = useMutation({
-    mutationFn: async () => {
-      if (!selectedPacket || !file) throw new Error("Select a packet and file first.");
-      return uploadArtifact(selectedPacket, file);
+    mutationFn: async (value: { file: File; idempotencyKey: string }) => {
+      if (!selectedPacket) throw new Error("Select a packet first.");
+      return uploadArtifact(selectedPacket, value.file, value.idempotencyKey);
     },
     onSuccess: async () => {
+      setUploadKey(`artifact-${crypto.randomUUID()}`);
       setFile(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["artifacts", selectedPacket] }),
@@ -103,6 +127,14 @@ export default function PacketWorkspace() {
       ]);
     },
   });
+
+  const packetItems = packets.data?.items ?? [];
+  useEffect(() => {
+    const firstPacket = packetItems[0];
+    if (selectedPacket === null && firstPacket) {
+      setSelectedPacket(firstPacket.id);
+    }
+  }, [packetItems, selectedPacket]);
 
   if (!session.isSuccess) {
     return (
@@ -143,8 +175,13 @@ export default function PacketWorkspace() {
     );
   }
 
-  const packetItems = packets.data?.items ?? [];
   const canWrite = session.data.persona === "employee";
+
+  const selectPacket = (packetId: string | null) => {
+    setSelectedPacket(packetId);
+    setChunkCursor(undefined);
+    setChunkHistory([]);
+  };
 
   return (
     <section className="packetWorkspace" id="packets">
@@ -154,6 +191,7 @@ export default function PacketWorkspace() {
           <h2>Packet and evidence intake.</h2>
         </div>
         <div className="sessionControls">
+          {selectedPacket && <a className="chatShortcut" href="#superdocs-chat">Open SuperDocs chat</a>}
           <span className="sessionBadge">{session.data.display_name} · {session.data.persona}</span>
           {!productionAuth && <button
             type="button"
@@ -170,13 +208,14 @@ export default function PacketWorkspace() {
           className="workspacePanel"
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate({ title, target_role: targetRole, target_level: targetLevel });
+            create.mutate({ title, target_role: targetRole, target_level: targetLevel,
+              idempotencyKey: createKey });
           }}
         >
           <span className="stepTag">1 · Packet</span>
-          <label>Packet title<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={3} maxLength={120} required /></label>
-          <label>Target role<input value={targetRole} onChange={(event) => setTargetRole(event.target.value)} required /></label>
-          <label>Target level<input value={targetLevel} onChange={(event) => setTargetLevel(event.target.value)} required /></label>
+          <label>Packet title<input value={title} onChange={(event) => { setTitle(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} minLength={3} maxLength={120} required /></label>
+          <label>Target role<input value={targetRole} onChange={(event) => { setTargetRole(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} required /></label>
+          <label>Target level<input value={targetLevel} onChange={(event) => { setTargetLevel(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} required /></label>
           <button type="submit" disabled={create.isPending || !canWrite}>
             {!canWrite ? "Employee role required" : create.isPending ? "Creating…" : "Create packet"}
           </button>
@@ -195,7 +234,7 @@ export default function PacketWorkspace() {
                 className={selectedPacket === packet.id ? "selected" : ""}
                 key={packet.id}
                 type="button"
-                onClick={() => setSelectedPacket(packet.id)}
+                onClick={() => selectPacket(packet.id)}
               >
                 <strong>{packet.title}</strong>
                 <span>{packet.target_role} · {packet.target_level}</span>
@@ -203,19 +242,32 @@ export default function PacketWorkspace() {
               </button>
             ))}
           </div>
+          {(packetHistory.length > 0 || packets.data?.page.has_more) && <nav className="pagination" aria-label="Packet pages">
+            <button type="button" disabled={packetHistory.length === 0} onClick={() => {
+              const previous = packetHistory.at(-1);
+              setPacketHistory((current) => current.slice(0, -1));
+              setPacketCursor(previous);
+              selectPacket(null);
+            }}>Previous</button>
+            <button type="button" disabled={!packets.data?.page.next_cursor} onClick={() => {
+              setPacketHistory((current) => [...current, packetCursor]);
+              setPacketCursor(packets.data?.page.next_cursor ?? undefined);
+              selectPacket(null);
+            }}>Next</button>
+          </nav>}
         </div>
 
         <form
           className="workspacePanel"
           onSubmit={(event) => {
             event.preventDefault();
-            upload.mutate();
+            if (file) upload.mutate({ file, idempotencyKey: uploadKey });
           }}
         >
           <span className="stepTag">3 · Evidence</span>
           <h3>Private artifact intake</h3>
           <p>{selectedPacket ? "PDF, DOCX, Markdown, TXT or KPI CSV." : "Select a packet first."}</p>
-          <label className="fileInput">Synthetic evidence file<input type="file" accept=".pdf,.docx,.md,.markdown,.txt,.csv" onChange={(event) => setFile(event.target.files?.[0] ?? null)} disabled={!selectedPacket || !canWrite} /></label>
+          <label className="fileInput">Synthetic evidence file<input type="file" accept=".pdf,.docx,.md,.markdown,.txt,.csv" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setUploadKey(`artifact-${crypto.randomUUID()}`); }} disabled={!selectedPacket || !canWrite} /></label>
           <button type="submit" disabled={!selectedPacket || !file || upload.isPending || !canWrite}>
             {!canWrite ? "Employee role required" : upload.isPending ? "Validating and storing…" : "Upload artifact"}
           </button>
@@ -228,6 +280,10 @@ export default function PacketWorkspace() {
                 : `${String(processing.data.ready)} ready · ${String(processing.data.chunks)} evidence chunk(s)`}
             </p>
           )}
+          {activeProcessing > 0 && processingStartedAt.current !== null
+            && Date.now() - processingStartedAt.current >= 120_000 &&
+            <p className="formError" role="alert">Processing has not advanced for two minutes.
+              Refresh the status before retrying the upload.</p>}
           <ul className="artifactList">
             {(artifacts.data?.items ?? []).map((artifact) => (
               <li key={artifact.id}>
@@ -249,12 +305,23 @@ export default function PacketWorkspace() {
           {(chunks.data?.items.length ?? 0) > 0 && (
             <div className="chunkPreview">
               <h4>Extracted evidence</h4>
-              {chunks.data?.items.slice(0, 3).map((chunk) => (
+              {chunks.data?.items.map((chunk) => (
                 <blockquote key={chunk.id}>
                   <span>{chunk.source_locator.kind} · chunk {String(chunk.ordinal + 1)}</span>
                   {chunk.content}
                 </blockquote>
               ))}
+              {(chunkHistory.length > 0 || chunks.data?.has_more) && <nav className="pagination" aria-label="Evidence pages">
+                <button type="button" disabled={chunkHistory.length === 0} onClick={() => {
+                  const previous = chunkHistory.at(-1);
+                  setChunkHistory((current) => current.slice(0, -1));
+                  setChunkCursor(previous);
+                }}>Previous evidence</button>
+                <button type="button" disabled={!chunks.data?.next_cursor} onClick={() => {
+                  setChunkHistory((current) => [...current, chunkCursor]);
+                  setChunkCursor(chunks.data?.next_cursor ?? undefined);
+                }}>Next evidence</button>
+              </nav>}
             </div>
           )}
         </form>

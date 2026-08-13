@@ -70,6 +70,7 @@ class SuperDocsJobResponse(BaseModel):
 
     id: str
     document_id: str
+    instruction: str
     status: str
     version: int
     approval_round: int
@@ -231,7 +232,11 @@ def _change_payload(item: object) -> dict[str, str | None]:
         ),
         "old_html": str(item["old_html"]) if item.get("old_html") is not None else None,
         "new_html": str(item["new_html"]) if item.get("new_html") is not None else None,
-        "explanation": str(item.get("ai_explanation") or "SuperDocs proposed this change.")[:500],
+        "explanation": str(
+            item.get("ai_explanation")
+            or item.get("explanation")
+            or "SuperDocs proposed this change."
+        )[:500],
     }
 
 
@@ -240,20 +245,39 @@ def _pending_changes(
 ) -> list[dict[str, str | None]]:
     value = metadata.get("pending_changes")
     raw = value if isinstance(value, list) else fallback
-    return [_change_payload(item) for item in raw]
+    changes = [_change_payload(item) for item in raw]
+    return [change for change in changes if not _is_noop_change(change)]
+
+
+def _is_noop_change(change: dict[str, str | None]) -> bool:
+    if change["operation"] != "edit":
+        return False
+
+    def normalize(value: str | None) -> str:
+        return re.sub(r"\s+", " ", value or "").strip()
+
+    return normalize(change["old_html"]) == normalize(change["new_html"])
 
 
 def _job_response(row: Any) -> SuperDocsJobResponse:
     raw_changes = row["pending_changes"] or []
-    changes = [SuperDocsChange.model_validate(item) for item in raw_changes]
+    changes = [
+        SuperDocsChange.model_validate(change)
+        for item in raw_changes
+        if not _is_noop_change(change := _change_payload(item))
+    ]
+    progress_message = row["progress_message"]
+    if str(row["status"]) == "AWAITING_APPROVAL" and changes:
+        progress_message = f"SuperDocs prepared {len(changes)} material change(s) for review."
     return SuperDocsJobResponse(
         id=str(row["public_id"]),
         document_id=str(row["document_public_id"]),
+        instruction=str(row["instruction"]),
         status=str(row["status"]),
         version=int(row["version"]),
         approval_round=int(row["approval_round"]),
         progress=int(row["progress"]),
-        progress_message=row["progress_message"],
+        progress_message=progress_message,
         changes=changes,
         continuation_prompt=(
             dict(row["continuation_prompt"]) if row["continuation_prompt"] else None
@@ -324,7 +348,8 @@ def _result_changes(result: dict[str, Any] | None) -> list[dict[str, str | None]
         document_changes.get("changes"), list
     ):
         return []
-    return [_change_payload(item) for item in document_changes["changes"]]
+    changes = [_change_payload(item) for item in document_changes["changes"]]
+    return [change for change in changes if not _is_noop_change(change)]
 
 
 def _apply_approved_changes(source_html: str, changes: list[dict[str, str | None]]) -> str:
@@ -591,10 +616,10 @@ async def start_superdocs_job(
             await session.execute(
                 text(
                     """INSERT INTO document.superdocs_jobs
-                    (id,public_id,tenant_id,packet_id,document_id,provider_session_id,status,
+                    (id,public_id,tenant_id,packet_id,document_id,provider_session_id,status,instruction,
                      request_sha256,source_html_sha256,model_tier,thinking_depth,expires_at,created_by)
                     VALUES (:id,:public,:tenant,:packet,:document,:provider_session,'STARTING',
-                     :request_sha,:source_sha,:tier,:depth,:expires,:actor)"""
+                     :instruction,:request_sha,:source_sha,:tier,:depth,:expires,:actor)"""
                 ),
                 {
                     "id": internal_id,
@@ -603,6 +628,7 @@ async def start_superdocs_job(
                     "packet": document["packet_uuid"],
                     "document": document["id"],
                     "provider_session": provider_session_id,
+                    "instruction": body.instruction.strip(),
                     "request_sha": request_digest(body.model_dump()),
                     "source_sha": bytes(document["content_sha256"]),
                     "tier": body.model_tier,
@@ -746,6 +772,14 @@ async def refresh_superdocs_job(
     changes = _pending_changes(metadata, provider.pending_changes)
     awaiting_kind = metadata.get("awaiting_kind")
     continuation = metadata.get("continue_prompt") if awaiting_kind == "continue_prompt" else None
+    no_material_changes = (
+        provider_status == "AWAITING_APPROVAL"
+        and not changes
+        and not isinstance(continuation, dict)
+        and bool(metadata.get("pending_changes") or provider.pending_changes)
+    )
+    if no_material_changes:
+        provider_status = "FAILED"
     if (
         provider_status == "AWAITING_APPROVAL"
         and not changes
@@ -762,8 +796,16 @@ async def refresh_superdocs_job(
     error_message: str | None = None
     provider_error = provider.model_extra.get("error") if provider.model_extra else None
     if provider_status == "FAILED":
-        error_code = "SUPERDOCS_JOB_FAILED"
-        error_message = str(provider_error or "The provider job failed.")[:500]
+        error_code = (
+            "SUPERDOCS_NO_MATERIAL_CHANGES"
+            if no_material_changes
+            else "SUPERDOCS_JOB_FAILED"
+        )
+        error_message = (
+            "SuperDocs returned only changes that leave the document unchanged."
+            if no_material_changes
+            else str(provider_error or "The provider job failed.")[:500]
+        )
 
     async with session.begin():
         locked = await _get_job_row(session, context, packet_id, job_id, lock=True)

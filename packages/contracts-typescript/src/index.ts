@@ -29,6 +29,9 @@ export interface Packet {
   rubric_version_id: string;
   status: PacketStatus;
   version: number;
+  coverage: Record<"covered" | "weak" | "missing" | "conflicting", number>;
+  pending_reviews: number;
+  current_document_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -162,6 +165,7 @@ export interface VerifiedDocumentExport {
   filename: string | null;
   size_bytes: number | null;
   verification: Record<string, unknown>;
+  warnings: Record<string, unknown>[];
   download_url: string | null;
 }
 
@@ -191,6 +195,7 @@ export interface SuperDocsChange {
 export interface SuperDocsJob {
   id: string;
   document_id: string;
+  instruction: string;
   status: string;
   version: number;
   approval_round: number;

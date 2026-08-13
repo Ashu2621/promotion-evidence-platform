@@ -25,6 +25,7 @@ data:
   QDRANT_EVIDENCE_COLLECTION: promotion_evidence_v1
   MINIO_ENDPOINT: https://objects.example.com
   MINIO_BUCKET: promotion-evidence
+  MINIO_AUTO_CREATE_BUCKET: "false"
   SUPERDOCS_BASE_URL: https://api.superdocs.app
   METRICS_ENABLED: "true"
   RATE_LIMIT_ENABLED: "true"

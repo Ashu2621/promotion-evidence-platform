@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "test"]
     demo_auth_enabled: bool = True
     demo_auth_secret: SecretStr = SecretStr("")
+    cursor_signing_secret: SecretStr = SecretStr("")
     demo_session_ttl_seconds: int = Field(default=28_800, ge=300, le=86_400)
     session_cookie_name: str = "promotion_session"
 
@@ -70,6 +71,7 @@ class Settings(BaseSettings):
     minio_access_key: SecretStr = SecretStr("")
     minio_secret_key: SecretStr = SecretStr("")
     minio_bucket: str = "promotion-evidence"
+    minio_auto_create_bucket: bool = True
     max_artifacts_per_packet: int = Field(default=20, ge=1, le=100)
     max_artifact_size_bytes: int = Field(default=26_214_400, ge=1)
     max_csv_size_bytes: int = Field(default=10_485_760, ge=1)
@@ -108,6 +110,8 @@ class Settings(BaseSettings):
         errors: list[str] = []
         if self.demo_auth_enabled:
             errors.append("DEMO_AUTH_ENABLED must be false")
+        if _secret_is_unsafe(self.cursor_signing_secret, minimum=32):
+            errors.append("CURSOR_SIGNING_SECRET must contain at least 32 safe characters")
         if not _is_https(self.web_origin):
             errors.append("WEB_ORIGIN must use HTTPS")
         if not _is_https(self.word_addin_origin):
@@ -139,6 +143,8 @@ class Settings(BaseSettings):
             errors.append("Qdrant HTTPS and a non-placeholder API key are required")
         if not _is_https(self.minio_endpoint):
             errors.append("MINIO_ENDPOINT must use HTTPS")
+        if self.minio_auto_create_bucket:
+            errors.append("MINIO_AUTO_CREATE_BUCKET must be false")
         if _secret_is_unsafe(self.minio_access_key) or _secret_is_unsafe(self.minio_secret_key):
             errors.append("object-storage credentials are required")
         superdocs_url = (
@@ -167,6 +173,11 @@ class Settings(BaseSettings):
     @property
     def oidc_configured(self) -> bool:
         return all((self.oidc_issuer, self.oidc_audience, self.oidc_jwks_url))
+
+    @property
+    def cursor_secret(self) -> str:
+        configured = self.cursor_signing_secret.get_secret_value().strip()
+        return configured or self.demo_auth_secret.get_secret_value()
 
     @property
     def kafka_client_config(self) -> dict[str, str]:

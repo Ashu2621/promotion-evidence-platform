@@ -45,6 +45,7 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             exception_type = record.exc_info[0]
             payload["exception"] = exception_type.__name__ if exception_type else "Exception"
+            payload["traceback"] = self.formatException(record.exc_info)
         return json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
 
 
