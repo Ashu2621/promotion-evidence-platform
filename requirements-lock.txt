@@ -55,7 +55,7 @@ langgraph-sdk==0.4.2
 langsmith==0.10.18
 librt==0.15.0
 license-expression==30.4.4
-lxml==6.1.1
+lxml==6.1.2
 Mako==1.4.1
 markdown-it-py==4.2.0
 MarkupSafe==3.0.3
