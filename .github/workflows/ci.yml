@@ -16,6 +16,11 @@ jobs:
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      APP_ENV: test
+      DEMO_AUTH_ENABLED: "true"
+      DEMO_AUTH_SECRET: ci-only-demo-session-secret-123456
+      CURSOR_SIGNING_SECRET: ci-only-cursor-signing-secret-123456
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

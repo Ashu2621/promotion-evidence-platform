@@ -20,6 +20,7 @@ case-study post, video uploads, application form, PR merges, or evaluator accept
 | Ruff / strict MyPy / Bandit | Pass; MyPy checked 91 source files |
 | Python / npm dependency audit | 0 known vulnerabilities / 0 npm vulnerabilities |
 | Compose / migration | 5 services healthy / migration `0013_kafka` |
+| Clean-clone CI reproduction (24 August) | 212 quality tests without infrastructure; 13 integration tests on fresh isolated volumes with deterministic seed |
 | One-command start/stop | 5 application processes alive; health `ok`, readiness `ready`, web HTTP 200; clean stop |
 | Kubernetes render | 25 valid YAML documents |
 | Authenticated load check | 500/500 HTTP 200; p95 360.90 ms at concurrency 25 |
