@@ -3,7 +3,10 @@ FROM python:3.12.14-slim-trixie
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 
-RUN groupadd --system --gid 10001 worker \
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 worker \
     && useradd --system --uid 10001 --gid worker --home-dir /app worker
 COPY pyproject.toml README.md requirements-prod-lock.txt ./
 COPY services ./services

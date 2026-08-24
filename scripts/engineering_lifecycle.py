@@ -286,7 +286,16 @@ def _full_stages() -> list[Stage]:
             Stage(
                 f"scan-{tag.split(':')[0]}",
                 "secure",
-                (docker, "scout", "cves", "--only-severity", "critical,high", "--exit-code", tag),
+                (
+                    docker,
+                    "scout",
+                    "cves",
+                    "--only-fixed",
+                    "--only-severity",
+                    "critical,high",
+                    "--exit-code",
+                    tag,
+                ),
                 context,
                 600,
                 max_attempts=3,

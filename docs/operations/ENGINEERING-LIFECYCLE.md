@@ -23,7 +23,7 @@ explicit external gates.
   scans, the self-contained frontend build, Compose/Kubernetes rendering, and repository
   whitespace checks.
 - `full-local` adds local infrastructure, migrations, integration tests, all
-  three container builds and high/critical CVE scans, an authenticated load
+  three container builds and fixable high/critical CVE gates, an authenticated load
   benchmark, backup, checksum validation, and an isolated restore drill.
 
 Use `--dry-run` to see every selected gate without executing it and

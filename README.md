@@ -116,7 +116,7 @@ npm run lifecycle:full
 ```
 
 The full profile adds local infrastructure, migrations, integration tests,
-container builds and high/critical CVE scans, an authenticated load benchmark,
+container builds and fixable high/critical CVE gates, an authenticated load benchmark,
 and an isolated backup/restore drill. Production publishing and deployment stay
 approval-gated. See
 [`docs/operations/ENGINEERING-LIFECYCLE.md`](docs/operations/ENGINEERING-LIFECYCLE.md)
