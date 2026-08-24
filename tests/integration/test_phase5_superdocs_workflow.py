@@ -9,6 +9,7 @@ from promotion_gateway.config import get_settings
 from promotion_gateway.database import SessionFactory
 from promotion_gateway.document_rendering import render_html_docx
 from promotion_gateway.storage import get_object_storage
+from pydantic import SecretStr
 from sqlalchemy import text
 from superdocs_client.models import JsonObject
 
@@ -99,15 +100,15 @@ async def test_persisted_superdocs_human_review_and_grounded_completion(
     from promotion_gateway import documents, superdocs
 
     monkeypatch.setattr(superdocs, "_provider_client", lambda settings: FakeSuperDocsClient())
-    monkeypatch.setattr(
-        documents, "create_provider_client", lambda settings: FakeSuperDocsClient()
-    )
+    monkeypatch.setattr(documents, "create_provider_client", lambda settings: FakeSuperDocsClient())
     suffix = uuid.uuid4().hex
     packet_id = "pkt_-NP4oOJKe4qmd2dmyfhWYA"
     document_id: str | None = None
     original_document_id: str | None = None
     export_object_key: str | None = None
-    settings = get_settings()
+    settings = get_settings().model_copy(
+        update={"superdocs_api_key": SecretStr("synthetic-test-credential")}
+    )
     app = create_app()
     app.dependency_overrides[get_settings] = lambda: settings
     transport = httpx.ASGITransport(app=app)
@@ -204,17 +205,21 @@ async def test_persisted_superdocs_human_review_and_grounded_completion(
 
         async with SessionFactory() as session:
             row = (
-                await session.execute(
-                    text(
-                        """SELECT d.provider_mode,d.provider_job_id,d.content_html,
+                (
+                    await session.execute(
+                        text(
+                            """SELECT d.provider_mode,d.provider_job_id,d.content_html,
                         j.status,j.provider_session_id
                         FROM packet.document_versions d
                         JOIN document.superdocs_jobs j ON j.document_id=d.id
                         WHERE d.public_id=:document"""
-                    ),
-                    {"document": document_id},
+                        ),
+                        {"document": document_id},
+                    )
                 )
-            ).mappings().one()
+                .mappings()
+                .one()
+            )
             assert row["provider_mode"] == "SUPERDOCS"
             assert row["provider_job_id"] == "provider-job-phase5"
             assert row["status"] == "COMPLETED"
