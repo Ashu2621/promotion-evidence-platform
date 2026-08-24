@@ -3,6 +3,7 @@ import uuid
 import anyio
 import httpx
 import pytest
+from confluent_kafka import Producer
 from evidence_worker.events import LifecycleInboxConsumer, OutboxPublisher
 from evidence_worker.models import ProcessingOutcome
 from evidence_worker.processing import EvidenceProcessor
@@ -12,6 +13,102 @@ from promotion_gateway.config import get_settings
 from promotion_gateway.database import SessionFactory
 from promotion_gateway.storage import get_object_storage
 from sqlalchemy import text
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_kafka_poison_event_is_quarantined_and_offset_can_advance() -> None:
+    suffix = uuid.uuid4().hex
+    topic = f"promotion.evidence.poison.{suffix}"
+    consumer_name = f"phase2-poison-{suffix}"
+    settings = get_settings().model_copy(
+        update={"kafka_consumer_group": consumer_name, "kafka_evidence_topic": topic}
+    )
+    producer = Producer(settings.kafka_client_config)
+    producer.produce(topic, key=b"poison", value=b"not-json")
+    assert producer.flush(10) == 0
+
+    consumer = LifecycleInboxConsumer(settings)
+    try:
+        consumed = False
+        for _ in range(20):
+            if await anyio.to_thread.run_sync(consumer.consume_one, 0.5):
+                consumed = True
+                break
+        assert consumed
+        async with SessionFactory() as session:
+            dead_letter = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT payload,error_type
+                        FROM platform.kafka_dead_letters
+                        WHERE consumer_name=:consumer_name AND topic=:topic
+                        """
+                    ),
+                    {"consumer_name": consumer_name, "topic": topic},
+                )
+            ).mappings().one()
+        assert bytes(dead_letter["payload"]) == b"not-json"
+        assert dead_letter["error_type"] == "JSONDecodeError"
+    finally:
+        await anyio.to_thread.run_sync(consumer.close)
+        async with SessionFactory.begin() as session:
+            await session.execute(
+                text(
+                    "DELETE FROM platform.kafka_dead_letters "
+                    "WHERE consumer_name=:consumer_name AND topic=:topic"
+                ),
+                {"consumer_name": consumer_name, "topic": topic},
+            )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_outbox_terminal_failure_is_dead_lettered() -> None:
+    settings = get_settings().model_copy(update={"kafka_outbox_max_attempts": 2})
+    outbox_id: str | None = None
+    try:
+        async with SessionFactory.begin() as session:
+            outbox_id = str(
+                (
+                    await session.execute(
+                        text(
+                            """
+                            INSERT INTO platform.outbox (
+                                tenant_id,aggregate_type,aggregate_id,event_type,payload,
+                                correlation_id,topic,attempts
+                            )
+                            SELECT id,'test','bad-topic','test.poison','{}'::jsonb,
+                                   'integration-poison','invalid topic',1
+                            FROM identity.tenants ORDER BY created_at LIMIT 1
+                            RETURNING id
+                            """
+                        )
+                    )
+                ).scalar_one()
+            )
+        await anyio.to_thread.run_sync(OutboxPublisher(settings).publish_batch)
+        async with SessionFactory() as session:
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT attempts,last_error,dead_lettered_at "
+                        "FROM platform.outbox WHERE id=CAST(:id AS uuid)"
+                    ),
+                    {"id": outbox_id},
+                )
+            ).mappings().one()
+        assert row["attempts"] == 2
+        assert row["last_error"] == "INVALID_TOPIC"
+        assert row["dead_lettered_at"] is not None
+    finally:
+        if outbox_id is not None:
+            async with SessionFactory.begin() as session:
+                await session.execute(
+                    text("DELETE FROM platform.outbox WHERE id=CAST(:id AS uuid)"),
+                    {"id": outbox_id},
+                )
 
 
 @pytest.mark.integration
@@ -92,6 +189,22 @@ async def test_async_evidence_processing_projects_db_kafka_and_qdrant() -> None:
                 "kind": "text",
                 "line_start": 1,
                 "line_end": 2,
+                "segments": [
+                    {
+                        "text_line_start": 1,
+                        "text_line_end": 1,
+                        "kind": "text",
+                        "line_start": 1,
+                        "line_end": 1,
+                    },
+                    {
+                        "text_line_start": 2,
+                        "text_line_end": 2,
+                        "kind": "text",
+                        "line_start": 2,
+                        "line_end": 2,
+                    },
+                ],
             }
 
             summary = await client.get(

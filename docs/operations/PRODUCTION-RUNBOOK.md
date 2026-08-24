@@ -34,12 +34,17 @@ are detected.
 2. Run `scripts/verify.ps1` from a clean checkout.
 3. Build API, worker and web images; scan them; generate an SBOM and sign their immutable digests.
 4. Replace example hosts and zero digests in the Kubernetes overlay, never in `base` secrets.
-5. Run the `promotion-migration` Job once and require migration `0008_phase6`.
+5. Run the `promotion-migration` Job once and require migration `0013_kafka`.
 6. Roll out worker/consumer/beat, API and web in that order.
 7. Require startup/readiness probes, three ready API replicas and two ready web replicas.
 8. Exercise OIDC sign-in with an employee and reviewer; verify cross-role scope denial.
 9. Create one synthetic packet, process evidence, approve claims and verify a DOCX export.
 10. Observe error rate, p95 latency, queue age, outbox backlog and restart count for 30 minutes.
+
+The checked-in HPA starts the API at three replicas and can scale it to 30; workers can scale to 30
+and the Kafka consumer to 12, matching the 12 topic partitions. CPU/memory scaling is only a safe
+baseline. Before go-live, connect Kafka consumer lag and oldest-job age to the target platform's
+external-metrics autoscaler, then prove scale-up and scale-down behavior with representative traffic.
 
 Rollback the application image if acceptance fails. Do not downgrade a schema after production data
 has been written without a reviewed forward-fix plan and a verified backup.
@@ -58,6 +63,7 @@ Recommended paging thresholds, to be calibrated with real traffic:
 - p95 above 750 ms for 15 minutes at approved load;
 - no ready API replicas, failed migration, or crash-looping worker;
 - oldest unpublished outbox event above 5 minutes;
+- any Kafka dead-letter row, poison-message quarantine spike, or sustained consumer lag;
 - queued processing job above 10 minutes or repeated permanent job failures;
 - backup missed or restore drill failed.
 

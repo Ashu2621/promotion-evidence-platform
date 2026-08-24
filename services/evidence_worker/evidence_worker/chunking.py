@@ -17,6 +17,19 @@ def _locator(units: list[SourceUnit]) -> dict[str, Any]:
             locator[key] = value
     if len(units) == 1:
         locator.update(first)
+    text_line = 1
+    segments: list[dict[str, Any]] = []
+    for unit in units:
+        line_count = max(1, len(unit.text.splitlines()))
+        segments.append(
+            {
+                "text_line_start": text_line,
+                "text_line_end": text_line + line_count - 1,
+                **unit.locator,
+            }
+        )
+        text_line += line_count
+    locator["segments"] = segments
     return locator
 
 

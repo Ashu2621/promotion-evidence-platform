@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 from promotion_gateway.app import create_app
+from promotion_gateway.config import get_settings
 from promotion_gateway.cursor import CursorCodec, PacketCursor
 from promotion_gateway.errors import ApiError
 from promotion_gateway.observability import JsonFormatter
+from promotion_gateway.rate_limit import RateLimitMiddleware, rate_limit_backend_status
 from promotion_gateway.superdocs import _pending_changes
 
 
@@ -80,3 +82,26 @@ async def test_cookie_authenticated_browser_request_without_origin_fails_closed(
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_degrades_to_bounded_local_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def unavailable(*_: object) -> int:
+        raise ConnectionError("redis unavailable")
+
+    monkeypatch.setattr(RateLimitMiddleware, "_increment", unavailable)
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    get_settings.cache_clear()
+    app = create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/auth/demo/session", json={"persona": "employee"}
+        )
+
+    assert response.status_code == 200
+    assert rate_limit_backend_status() == "degraded_local_fallback"
+    get_settings.cache_clear()

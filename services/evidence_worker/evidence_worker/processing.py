@@ -390,6 +390,7 @@ class EvidenceProcessor:
         terminal = job.attempts >= job.max_attempts
         job_state = "FAILED" if terminal else "QUEUED"
         packet_status = "RECOVERY_REQUIRED" if terminal else "EVIDENCE_PROCESSING"
+        retry_delay_seconds = min(300, 5 * (2 ** min(max(job.attempts - 1, 0), 6)))
         with psycopg.connect(self._dsn) as connection:
             connection.execute(
                 """
@@ -406,13 +407,13 @@ class EvidenceProcessor:
                 UPDATE ingestion.processing_jobs
                 SET state=%s, lease_expires_at=NULL, last_error_code=%s,
                     last_error_message='A transient processing dependency failed.',
-                    next_attempt_at=clock_timestamp() + interval '15 seconds',
+                    next_attempt_at=clock_timestamp() + (%s * interval '1 second'),
                     dispatched_at=NULL,
                     completed_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END,
                     updated_at=clock_timestamp()
                 WHERE id=%s
                 """,
-                (job_state, code, terminal, job.job_id),
+                (job_state, code, retry_delay_seconds, terminal, job.job_id),
             )
             connection.execute(
                 """

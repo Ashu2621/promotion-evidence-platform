@@ -1,9 +1,13 @@
+import asyncio
 import base64
+import ipaddress
 import json
+import socket
 from collections.abc import Mapping, Sequence
 from itertools import count
 from pathlib import Path
 from types import TracebackType
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -22,6 +26,10 @@ from superdocs_client.models import (
 
 _JSON_OBJECT = TypeAdapter(JsonObject)
 _TOOL_LIST = TypeAdapter(list[JsonObject])
+INLINE_UPLOAD_BYTES = 100 * 1024
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+_BLOCKED_HOST_SUFFIXES = (".internal", ".local", ".localhost", ".home.arpa")
 
 
 class SuperDocsMcpClient:
@@ -48,6 +56,8 @@ class SuperDocsMcpClient:
             raise ValueError("SuperDocs MCP endpoint must use HTTPS")
 
         self._endpoint = endpoint.rstrip("/") + "/"
+        self._validate_external_url_shape(self._endpoint)
+        self._resolve_external_hosts = transport is None
         self._request_ids = count(1)
         self._client = httpx.AsyncClient(
             headers={
@@ -59,11 +69,13 @@ class SuperDocsMcpClient:
             timeout=httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 10.0)),
             follow_redirects=False,
             transport=transport,
+            trust_env=False,
         )
         self._download_client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 10.0)),
             follow_redirects=False,
             transport=transport,
+            trust_env=False,
         )
 
     async def __aenter__(self) -> "SuperDocsMcpClient":
@@ -169,8 +181,16 @@ class SuperDocsMcpClient:
         content: bytes,
         session_id: str,
     ) -> JsonObject:
-        if not content:
-            raise ValueError("Document content is required")
+        if not 0 < len(content) <= MAX_UPLOAD_BYTES:
+            raise ValueError("Document content must be between 1 byte and 100 MB")
+        if len(content) > INLINE_UPLOAD_BYTES:
+            return await self._upload_presigned_bytes(
+                filename=filename,
+                content=content,
+                content_type="application/octet-stream",
+                session_id=session_id,
+                parse_mode="document",
+            )
         return await self.call_tool_json(
             "upload_document_base64",
             {
@@ -188,14 +208,168 @@ class SuperDocsMcpClient:
         content: bytes,
         session_id: str,
     ) -> JsonObject:
-        if not content:
-            raise ValueError("Attachment content is required")
+        if not 0 < len(content) <= MAX_UPLOAD_BYTES:
+            raise ValueError("Attachment content must be between 1 byte and 100 MB")
+        if len(content) > INLINE_UPLOAD_BYTES:
+            return await self._upload_presigned_bytes(
+                filename=filename,
+                content=content,
+                content_type="application/octet-stream",
+                session_id=session_id,
+                parse_mode="attachment",
+            )
         return await self.call_tool_json(
             "upload_attachment_base64",
             {
                 "filename": Path(filename).name,
                 "file_base64": base64.b64encode(content).decode("ascii"),
                 "session_id": session_id,
+                "return_html": False,
+            },
+        )
+
+    async def upload_document_path(
+        self,
+        *,
+        path: Path,
+        session_id: str,
+        content_type: str = "application/octet-stream",
+    ) -> JsonObject:
+        return await self._upload_path(
+            path=path,
+            content_type=content_type,
+            session_id=session_id,
+            parse_mode="document",
+        )
+
+    async def upload_attachment_path(
+        self,
+        *,
+        path: Path,
+        session_id: str,
+        content_type: str = "application/octet-stream",
+    ) -> JsonObject:
+        return await self._upload_path(
+            path=path,
+            content_type=content_type,
+            session_id=session_id,
+            parse_mode="attachment",
+        )
+
+    async def _upload_path(
+        self,
+        *,
+        path: Path,
+        content_type: str,
+        session_id: str,
+        parse_mode: str,
+    ) -> JsonObject:
+        filename = path.name
+        size = (await asyncio.to_thread(path.stat)).st_size
+        if not 0 < size <= MAX_UPLOAD_BYTES:
+            raise ValueError("Upload must be between 1 byte and 100 MB")
+        if size <= INLINE_UPLOAD_BYTES:
+            content = await asyncio.to_thread(path.read_bytes)
+            method = (
+                self.upload_document_bytes
+                if parse_mode == "document"
+                else self.upload_attachment_bytes
+            )
+            return await method(
+                filename=filename,
+                content=content,
+                session_id=session_id,
+            )
+
+        async def chunks() -> Any:
+            with path.open("rb") as source:
+                while chunk := await asyncio.to_thread(source.read, 64 * 1024):
+                    yield chunk
+
+        return await self._upload_presigned(
+            filename=filename,
+            size=size,
+            content_type=content_type,
+            session_id=session_id,
+            parse_mode=parse_mode,
+            content=chunks(),
+        )
+
+    async def _upload_presigned_bytes(
+        self,
+        *,
+        filename: str,
+        content: bytes,
+        content_type: str,
+        session_id: str,
+        parse_mode: str,
+    ) -> JsonObject:
+        return await self._upload_presigned(
+            filename=Path(filename).name,
+            size=len(content),
+            content_type=content_type,
+            session_id=session_id,
+            parse_mode=parse_mode,
+            content=content,
+        )
+
+    async def _upload_presigned(
+        self,
+        *,
+        filename: str,
+        size: int,
+        content_type: str,
+        session_id: str,
+        parse_mode: str,
+        content: Any,
+    ) -> JsonObject:
+        reservation = await self.call_tool_json(
+            "request_upload_url",
+            {
+                "filename": filename,
+                "content_type": content_type,
+                "size_bytes": size,
+                "purpose": parse_mode,
+            },
+        )
+        upload_url = reservation.get("upload_url")
+        upload_id = reservation.get("upload_id")
+        if not isinstance(upload_url, str):
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_INVALID_UPLOAD",
+                message="SuperDocs MCP did not return a secure upload URL.",
+                retryable=False,
+            )
+        target_url, target_headers, target_extensions = await self._external_request_target(
+            upload_url
+        )
+        if not isinstance(upload_id, str) or not upload_id:
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_INVALID_UPLOAD",
+                message="SuperDocs MCP did not return an upload identifier.",
+                retryable=False,
+            )
+        try:
+            response = await self._download_client.put(
+                target_url,
+                headers=target_headers | {"Content-Type": content_type},
+                content=content,
+                extensions=target_extensions,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UPLOAD_FAILED",
+                message="The presigned SuperDocs upload failed.",
+                retryable=True,
+            ) from exc
+        return await self.call_tool_json(
+            "process_uploaded_document",
+            {
+                "upload_id": upload_id,
+                "session_id": session_id,
+                "filename": filename,
+                "parse_mode": parse_mode,
                 "return_html": False,
             },
         )
@@ -272,15 +446,33 @@ class SuperDocsMcpClient:
         result = await self.call_tool("export_document", arguments)
         metadata = result.structured_content or {}
         download_url = metadata.get("download_url")
-        if not isinstance(download_url, str) or urlparse(download_url).scheme != "https":
+        if not isinstance(download_url, str):
             raise SuperDocsError(
                 code="SUPERDOCS_MCP_INVALID_EXPORT",
                 message="SuperDocs MCP did not return a secure export URL.",
                 retryable=False,
             )
+        target_url, target_headers, target_extensions = await self._external_request_target(
+            download_url
+        )
         try:
-            response = await self._download_client.get(download_url)
-            response.raise_for_status()
+            content = bytearray()
+            async with self._download_client.stream(
+                "GET",
+                target_url,
+                headers=target_headers,
+                extensions=target_extensions,
+            ) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "application/octet-stream")
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+                    if len(content) > MAX_DOWNLOAD_BYTES:
+                        raise SuperDocsError(
+                            code="SUPERDOCS_MCP_EXPORT_TOO_LARGE",
+                            message="The generated SuperDocs export exceeded 100 MB.",
+                            retryable=False,
+                        )
         except httpx.HTTPError as exc:
             raise SuperDocsError(
                 code="SUPERDOCS_MCP_EXPORT_DOWNLOAD_FAILED",
@@ -293,8 +485,8 @@ class SuperDocsMcpClient:
             tuple(_TOOL_LIST.validate_python(warnings)) if isinstance(warnings, list) else ()
         )
         return ExportedDocument(
-            content=response.content,
-            content_type=response.headers.get("content-type", "application/octet-stream"),
+            content=bytes(content),
+            content_type=content_type,
             filename=(
                 Path(response_filename).name
                 if isinstance(response_filename, str) and response_filename
@@ -306,14 +498,19 @@ class SuperDocsMcpClient:
     async def _rpc(self, method: str, params: Mapping[str, JsonValue]) -> JsonObject:
         request_id = next(self._request_ids)
         try:
+            target_url, target_headers, target_extensions = await self._external_request_target(
+                self._endpoint
+            )
             response = await self._client.post(
-                self._endpoint,
+                target_url,
+                headers=target_headers,
                 json={
                     "jsonrpc": "2.0",
                     "id": request_id,
                     "method": method,
                     "params": dict(params),
                 },
+                extensions=target_extensions,
             )
         except httpx.TimeoutException as exc:
             raise SuperDocsError(
@@ -373,6 +570,86 @@ class SuperDocsMcpClient:
                 status_code=response.status_code,
                 retryable=False,
             ) from exc
+
+    @staticmethod
+    def _validate_external_url_shape(url: str) -> str:
+        if any(ord(character) < 32 for character in url):
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned an unsafe external URL.",
+                retryable=False,
+            )
+        try:
+            parsed = urlparse(url)
+            port = parsed.port
+        except ValueError as exc:
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned an invalid external URL.",
+                retryable=False,
+            ) from exc
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if (
+            parsed.scheme != "https"
+            or not host
+            or parsed.username is not None
+            or parsed.password is not None
+            or port not in (None, 443)
+            or host == "localhost"
+            or host.endswith(_BLOCKED_HOST_SUFFIXES)
+        ):
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned an unsafe external URL.",
+                retryable=False,
+            )
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return host
+        if not address.is_global:
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned a non-public external URL.",
+                retryable=False,
+            )
+        return host
+
+    async def _external_request_target(
+        self, url: str
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        host = self._validate_external_url_shape(url)
+        if not self._resolve_external_hosts:
+            return url, {}, {}
+        ascii_host = host.encode("idna").decode("ascii")
+        try:
+            records = await asyncio.to_thread(
+                socket.getaddrinfo,
+                ascii_host,
+                443,
+                type=socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned an external URL that could not be resolved safely.",
+                retryable=False,
+            ) from exc
+        addresses = {
+            ipaddress.ip_address(str(record[4][0]).split("%", 1)[0]) for record in records
+        }
+        if not addresses or any(not address.is_global for address in addresses):
+            raise SuperDocsError(
+                code="SUPERDOCS_MCP_UNSAFE_URL",
+                message="SuperDocs returned an external URL that resolves to a non-public address.",
+                retryable=False,
+            )
+        address = min(addresses, key=lambda value: (value.version, value.compressed))
+        authority = f"[{address.compressed}]" if address.version == 6 else address.compressed
+        parsed = urlparse(url)
+        target_url = parsed._replace(netloc=authority).geturl()
+        host_header = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
+        return target_url, {"Host": host_header}, {"sni_hostname": ascii_host}
 
     @staticmethod
     def _tool_error_message(result: McpToolResult) -> str:

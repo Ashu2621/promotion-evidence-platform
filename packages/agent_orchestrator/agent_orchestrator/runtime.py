@@ -31,6 +31,7 @@ class AgentWorkflow:
         failure_budget: Mapping[str, int] | None = None,
         changed_document_ids: list[str] | None = None,
         preserved_claims: list[CommittedClaim] | None = None,
+        superseded_claims: list[CommittedClaim] | None = None,
     ) -> dict[str, Any]:
         state: AgentState = {
             "run_id": run_id,
@@ -39,11 +40,16 @@ class AgentWorkflow:
             "inventory": [],
             "evidence": [],
             "findings": [],
+            "finding_decisions": [],
+            "committed_findings": [],
             "proposals": [],
             "decisions": [],
             "committed_claims": [],
             "preserved_claims": list(preserved_claims or []),
+            "superseded_claims": list(superseded_claims or []),
             "changed_document_ids": list(changed_document_ids or [d.id for d in documents]),
+            "execution_plan": [],
+            "planning_reason": "",
             "stage_trace": [],
             "stage_timings_ms": {},
             "stage_attempts": {},
@@ -56,6 +62,7 @@ class AgentWorkflow:
             "estimated_cost_usd": 0.0,
             "result_hash": "",
             "unchanged_claim_hashes": {},
+            "change_manifest": {},
         }
         return self._graph.invoke(state, self._config(run_id))
 

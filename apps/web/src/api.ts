@@ -410,4 +410,135 @@ export const continueSuperDocsJob = (
   `/packets/${encodeURIComponent(packetId)}/superdocs/jobs/${encodeURIComponent(job.id)}/continue`,
   { method: "POST", headers: { "Content-Type": "application/json", "If-Match": `"${String(job.version)}"` },
     body: JSON.stringify({ should_continue: shouldContinue }) },
+  );
+
+export interface AgentCitation {
+  document_id: string;
+  filename: string;
+  chunk_id: string | null;
+  line: number;
+  source_locator: Record<string, unknown>;
+  quote: string;
+  evidence_id: string;
+}
+
+export interface AgentProposal {
+  id: string;
+  text: string;
+  citations: AgentCitation[];
+}
+
+export interface AgentFinding {
+  id: string;
+  code: string;
+  severity: string;
+  message: string;
+  sources: AgentCitation[];
+}
+
+export interface AgentRun {
+  id: string;
+  packet_id: string;
+  status: string;
+  interrupt: { kind?: string; failed_stage?: string; message?: string } | null;
+  findings: AgentFinding[];
+  proposals: AgentProposal[];
+  committed_claims: AgentProposal[];
+  committed_findings: AgentFinding[];
+  zero_findings: boolean;
+  result_hash: string;
+  stage_trace: { stage: string; outcome: string; duration_ms: number }[];
+  stage_timings_ms: Record<string, number>;
+  estimated_cost_usd: number;
+  unchanged_claim_hashes: Record<string, string>;
+  execution_plan: string[];
+  planning_reason: string;
+  change_manifest: Record<string, unknown>;
+}
+
+export interface AgentRunSummary {
+  id: string;
+  status: string;
+  previous_run_id: string | null;
+  changed_document_ids: string[];
+  result_hash: string;
+  estimated_cost_usd: number;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface AgentRunPage { packet_id: string; items: AgentRunSummary[]; total: number; }
+
+export const listAgentRuns = (packetId: string, signal?: AbortSignal) =>
+  requestJson<AgentRunPage>(
+    `/packets/${encodeURIComponent(packetId)}/agent/runs?limit=25`, {}, signal,
+  );
+
+export const getAgentRun = (packetId: string, runId: string, signal?: AbortSignal) =>
+  requestJson<AgentRun>(
+    `/packets/${encodeURIComponent(packetId)}/agent/runs/${encodeURIComponent(runId)}`,
+    {},
+    signal,
+  );
+
+const defaultAgentRulePack = {
+  id: "rules_promotion_ui",
+  version: 1,
+  title: "Promotion evidence review",
+  rules: [
+    {
+      id: "rule_measured_impact",
+      title: "Measured impact should be present",
+      kind: "required_term",
+      pattern: "\\b(reduced|improved|increased|saved|delivered)\\b",
+      severity: "warning",
+    },
+  ],
+  style_guide: "Use concise source-grounded statements; preserve exact source language; surface conflicts for explicit review.",
+};
+
+export const startAgentRun = (
+  packetId: string,
+  idempotencyKey: string,
+  demonstrateRecovery = false,
+) => requestJson<AgentRun>(`/packets/${encodeURIComponent(packetId)}/agent/runs`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+  body: JSON.stringify({
+    rule_pack: defaultAgentRulePack,
+    failure_budget: demonstrateRecovery ? { extract: 1 } : {},
+  }),
+});
+
+export const decideAgentBranch = (
+  packetId: string,
+  runId: string,
+  decision: "retry" | "skip" | "escalate",
+  idempotencyKey: string,
+) => requestJson<AgentRun>(
+  `/packets/${encodeURIComponent(packetId)}/agent/runs/${encodeURIComponent(runId)}/branches`,
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ decision }),
+  },
+);
+
+export const reviewAgentRun = (
+  packetId: string,
+  runId: string,
+  decisions: { proposal_id: string; approved: boolean; feedback?: string }[],
+  findingDecisions: { finding_id: string; approved: boolean; feedback?: string }[],
+  idempotencyKey: string,
+) => requestJson<AgentRun>(
+  `/packets/${encodeURIComponent(packetId)}/agent/runs/${encodeURIComponent(runId)}/reviews`,
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({
+      acknowledged_findings: true,
+      decisions,
+      finding_decisions: findingDecisions,
+    }),
+  },
 );

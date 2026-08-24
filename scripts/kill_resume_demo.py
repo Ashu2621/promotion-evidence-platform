@@ -58,7 +58,10 @@ def _parent(output: Path | None) -> int:
         child = subprocess.Popen(  # nosec B603
             [sys.executable, str(Path(__file__).resolve()), "--child", str(database), str(ready)]
         )
-        deadline = time.monotonic() + 20
+        # Cold Windows CI runners can spend more than 20 seconds importing LangGraph and
+        # initializing SQLite while container scans run in parallel. The readiness file is the
+        # deterministic gate; allow startup headroom without weakening the kill/resume assertion.
+        deadline = time.monotonic() + 45
         while not ready.exists() and time.monotonic() < deadline:
             if child.poll() is not None:
                 raise RuntimeError("Checkpoint worker exited before reaching review")

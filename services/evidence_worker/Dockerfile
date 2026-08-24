@@ -1,16 +1,19 @@
-FROM python:3.12.13-slim-bookworm
+FROM python:3.12.14-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 
 RUN groupadd --system --gid 10001 worker \
     && useradd --system --uid 10001 --gid worker --home-dir /app worker
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md requirements-prod-lock.txt ./
 COPY services ./services
 COPY packages ./packages
 COPY scripts ./scripts
-RUN --mount=type=cache,target=/root/.cache/pip python -m pip install . \
+# The worker never executes Perl; remove the Debian runtime interpreter only after installation.
+RUN --mount=type=cache,target=/root/.cache/pip python -m pip install -r requirements-prod-lock.txt \
+    && python -m pip install --no-deps . \
     && python -m pip check \
+    && dpkg --purge --force-remove-essential perl-base \
     && find /usr/local/lib/python3.12 -type d -name __pycache__ -prune -exec rm -rf {} +
 
 USER worker

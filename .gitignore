@@ -38,3 +38,4 @@ backups/
 tmp/
 logs/
 runtime/
+celerybeat-schedule*

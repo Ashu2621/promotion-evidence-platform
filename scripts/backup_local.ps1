@@ -3,11 +3,34 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-Sha256Hex([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $algorithm = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = $algorithm.ComputeHash($stream)
+        }
+        finally {
+            $algorithm.Dispose()
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+    return ([System.BitConverter]::ToString($digest)).Replace("-", "").ToLowerInvariant()
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $composeFile = Join-Path $repoRoot "infrastructure\compose\docker-compose.yml"
 $envFile = Join-Path $repoRoot ".env"
 $timestamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssZ")
-$backupRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
+$backupRoot = if ([System.IO.Path]::IsPathRooted($OutputRoot)) {
+    [System.IO.Path]::GetFullPath($OutputRoot)
+}
+else {
+    [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
+}
 $backupDirectory = Join-Path $backupRoot $timestamp
 $databaseDump = Join-Path $backupDirectory "promotion.dump"
 $containerDump = "/tmp/promotion-$timestamp.dump"
@@ -42,7 +65,7 @@ $hashes = Get-ChildItem -Path $backupDirectory -File -Recurse |
     $relative = $_.FullName.Substring($backupDirectory.Length).TrimStart("\")
     [pscustomobject]@{
         path = $relative.Replace("\", "/")
-        sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+        sha256 = Get-Sha256Hex $_.FullName
         size = $_.Length
     }
 }

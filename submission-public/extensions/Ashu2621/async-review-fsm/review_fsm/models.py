@@ -92,4 +92,3 @@ class TransitionResult(BaseModel):
     commands: tuple[Command, ...] = ()
     audit_facts: dict[str, JsonValue] = Field(default_factory=dict)
     duplicate: bool = False
-

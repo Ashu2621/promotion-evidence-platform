@@ -1,0 +1,15 @@
+{
+  "id": "rules_watched_promotion",
+  "version": 1,
+  "title": "Watched promotion evidence",
+  "rules": [
+    {
+      "id": "rule_measured_impact",
+      "title": "Measured impact should be present",
+      "kind": "required_term",
+      "pattern": "\\b(reduced|improved|increased|saved|delivered)\\b",
+      "severity": "warning"
+    }
+  ],
+  "style_guide": "Use concise source-grounded statements; preserve exact source language; surface conflicts for explicit review."
+}

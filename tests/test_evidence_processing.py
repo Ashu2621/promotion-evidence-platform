@@ -22,6 +22,22 @@ def test_text_extraction_preserves_line_locators_and_chunks() -> None:
         "kind": "text",
         "line_start": 1,
         "line_end": 2,
+        "segments": [
+            {
+                "text_line_start": 1,
+                "text_line_end": 1,
+                "kind": "text",
+                "line_start": 1,
+                "line_end": 1,
+            },
+            {
+                "text_line_start": 2,
+                "text_line_end": 2,
+                "kind": "text",
+                "line_start": 2,
+                "line_end": 2,
+            },
+        ],
     }
     assert chunks[0].content == "Led reliability program\nReduced incidents by 42 percent"
 

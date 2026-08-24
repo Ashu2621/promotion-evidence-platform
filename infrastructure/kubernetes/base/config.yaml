@@ -11,6 +11,10 @@ data:
   ALLOWED_HOSTS: '["promotion-api","promotion.example.com"]'
   DEMO_AUTH_ENABLED: "false"
   DATABASE_TLS_REQUIRED: "true"
+  DATABASE_POOL_SIZE: "10"
+  DATABASE_MAX_OVERFLOW: "10"
+  DATABASE_POOL_TIMEOUT_SECONDS: "10"
+  DATABASE_COMMAND_TIMEOUT_SECONDS: "30"
   OIDC_ISSUER: https://identity.example.com
   OIDC_AUDIENCE: promotion-api
   OIDC_JWKS_URL: https://identity.example.com/.well-known/jwks.json
@@ -21,6 +25,9 @@ data:
   KAFKA_CONSUMER_GROUP: promotion-evidence-projection-v1
   KAFKA_SECURITY_PROTOCOL: SASL_SSL
   KAFKA_SASL_MECHANISM: SCRAM-SHA-512
+  KAFKA_OUTBOX_BATCH_SIZE: "250"
+  KAFKA_OUTBOX_MAX_ATTEMPTS: "10"
+  KAFKA_PRODUCER_QUEUE_MAX_MESSAGES: "100000"
   QDRANT_URL: https://qdrant.example.com
   QDRANT_EVIDENCE_COLLECTION: promotion_evidence_v1
   MINIO_ENDPOINT: https://objects.example.com

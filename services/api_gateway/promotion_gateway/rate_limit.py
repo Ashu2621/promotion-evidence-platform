@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import logging
 import time
@@ -11,6 +12,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from promotion_gateway.config import Settings
 
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_DEGRADED_UNTIL = 0.0
+
+
+def rate_limit_backend_status() -> str:
+    return "degraded_local_fallback" if time.monotonic() < _DEGRADED_UNTIL else "distributed"
 
 
 def _is_guarded_request(scope: Scope) -> bool:
@@ -32,6 +38,8 @@ class RateLimitMiddleware:
         self._redis: Redis | None = None
         self._redis_url = settings.redis_url.get_secret_value()
         self._logger = logging.getLogger("promotion.rate_limit")
+        self._local_counts: dict[tuple[int, str], int] = {}
+        self._local_lock = asyncio.Lock()
 
     def _client_keys(self, scope: Scope, window: int) -> tuple[str, ...]:
         request = Request(scope)
@@ -62,6 +70,18 @@ class RateLimitMiddleware:
             pipeline.expire(key, 70, nx=True)
         result: list[Any] = await pipeline.execute()
         return max(int(result[index]) for index in range(0, len(result), 2))
+
+    async def _increment_local(self, keys: tuple[str, ...], window: int) -> int:
+        async with self._local_lock:
+            self._local_counts = {
+                key: value for key, value in self._local_counts.items() if key[0] >= window - 1
+            }
+            values: list[int] = []
+            for key in keys:
+                compound = (window, key)
+                self._local_counts[compound] = self._local_counts.get(compound, 0) + 1
+                values.append(self._local_counts[compound])
+            return max(values)
 
     @staticmethod
     def _problem(request_id: str, status: int, code: str, message: str) -> JSONResponse:
@@ -96,18 +116,13 @@ class RateLimitMiddleware:
         try:
             count = await self._increment(self._client_keys(scope, window))
         except Exception:
+            global _DEGRADED_UNTIL
+            _DEGRADED_UNTIL = time.monotonic() + 70
             self._logger.exception(
                 "rate-limit backend unavailable",
                 extra={"event": "rate_limit_backend_unavailable", "request_id": request_id},
             )
-            response = self._problem(
-                request_id,
-                503,
-                "RATE_LIMIT_BACKEND_UNAVAILABLE",
-                "Request protection is temporarily unavailable.",
-            )
-            await response(scope, receive, send)
-            return
+            count = await self._increment_local(self._client_keys(scope, window), window)
         if count > self._limit:
             response = self._problem(
                 request_id,

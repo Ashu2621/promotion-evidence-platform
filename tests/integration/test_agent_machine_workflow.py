@@ -18,6 +18,7 @@ async def test_machine_drives_durable_agent_flow_through_explicit_gate() -> None
         await client.post("/api/v1/auth/demo/session", json={"persona": "employee"})
         started = await client.post(
             f"/api/v1/packets/{packet_id}/agent/runs",
+            headers={"Idempotency-Key": f"agent-start-{suffix}"},
             json={
                 "rule_pack": {
                     "id": f"rules_{suffix}",
@@ -47,6 +48,7 @@ async def test_machine_drives_durable_agent_flow_through_explicit_gate() -> None
         await client.post("/api/v1/auth/demo/session", json={"persona": "reviewer"})
         reviewed = await client.post(
             f"/api/v1/packets/{packet_id}/agent/runs/{run_id}/reviews",
+            headers={"Idempotency-Key": f"agent-review-{suffix}"},
             json={
                 "acknowledged_findings": True,
                 "decisions": [

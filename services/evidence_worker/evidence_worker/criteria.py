@@ -277,18 +277,25 @@ class CriteriaAnalyzer:
 
     def _fail(self, job: AnalysisJob, code: str) -> CriteriaOutcome:
         terminal = job.attempts >= job.max_attempts
+        retry_delay_seconds = min(300, 5 * (2 ** min(max(job.attempts - 1, 0), 6)))
         with psycopg.connect(self._dsn) as connection:
             connection.execute(
                 """
                 UPDATE packet.criteria_analysis_jobs
                 SET state=%s, lease_expires_at=NULL, dispatched_at=NULL,
                     last_error_code=%s,
-                    next_attempt_at=clock_timestamp() + interval '15 seconds',
+                    next_attempt_at=clock_timestamp() + (%s * interval '1 second'),
                     completed_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END,
                     updated_at=clock_timestamp()
                 WHERE id=%s
                 """,
-                ("FAILED" if terminal else "QUEUED", code, terminal, job.id),
+                (
+                    "FAILED" if terminal else "QUEUED",
+                    code,
+                    retry_delay_seconds,
+                    terminal,
+                    job.id,
+                ),
             )
         return CriteriaOutcome.FAILED if terminal else CriteriaOutcome.RETRY
 

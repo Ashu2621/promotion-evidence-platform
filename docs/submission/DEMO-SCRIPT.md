@@ -8,10 +8,11 @@ unexpected private content; never blur credentials.
 - Show the packet workspace and say: “This builds a promotion case from supplied artifacts.”
 - State the invariant: “No final factual claim without a resolvable source.”
 
-## 0:25-0:55 - Agent stages and honest evidence
+## 0:25-0:55 - Agent stages and exact evidence
 
 - Upload two synthetic artifacts.
-- Show inventory/extract/rules/conflicts/draft trace and exact source locator.
+- Open the selected packet's **Task 1 · Durable agent** section.
+- Show inventory/extract/rules/conflicts/draft/validate trace and an exact PDF page or DOCX block locator.
 - Show one contradiction or unsupported criterion remaining a gap.
 
 ## 0:55-1:25 - Human gate
@@ -32,16 +33,17 @@ unexpected private content; never blur credentials.
 - Export the provider document.
 - Show `verified=true`, zero missing claims/markers/quotes and download the DOCX/PDF.
 
-## 2:30-2:50 - Resilience proof
+## 2:30-2:50 - Resilience and path-changing proof
 
-- Run the kill-resume demo or show its raw result: process killed at the gate, a new runtime resumes the
-  same run and commits without duplicate effect.
+- Start the recovery demo, show the real branch gate, select retry, then show the kill-resume raw result:
+  a new runtime resumes the same run and commits without duplicate effect.
 
 ## 2:50-3:00 - Honest limits
 
 - State that Word save/reopen and clean kind install are environment acceptance gates unless completed
   before recording.
 - End on measured test totals from the latest raw verification artifact, not a remembered number.
+- Keep the recording below three minutes; five minutes is the hard maximum.
 
 Video title/description must mention SuperDocs. Upload to YouTube (public or unlisted) and Google Drive;
 the human candidate performs both actions.

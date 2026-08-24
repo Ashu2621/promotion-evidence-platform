@@ -6,8 +6,11 @@ function Assert-NativeSuccess([string]$Step) {
     }
 }
 
-$bundledPython = "C:\Users\as576\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
-$python = if (Test-Path ".venv\Scripts\python.exe") { ".venv\Scripts\python.exe" } else { $bundledPython }
+$python = if (Test-Path ".venv\Scripts\python.exe") {
+    ".venv\Scripts\python.exe"
+} else {
+    (Get-Command python -ErrorAction Stop).Source
+}
 
 & $python -m compileall -q services packages tests
 Assert-NativeSuccess "Python compilation"
@@ -57,7 +60,7 @@ Assert-NativeSuccess "Compose configuration"
 $rendered = kubectl kustomize infrastructure/kubernetes/base
 Assert-NativeSuccess "Kubernetes render"
 if (-not $rendered) { throw "Kubernetes manifests rendered empty output." }
-$rendered | & $python -c "import sys,yaml; docs=list(yaml.safe_load_all(sys.stdin)); assert len(docs)==24 and all(isinstance(item,dict) for item in docs); print('Kubernetes manifests: 24 valid YAML documents')"
+$rendered | & $python -c "import sys,yaml; docs=list(yaml.safe_load_all(sys.stdin)); assert len(docs)==25 and all(isinstance(item,dict) for item in docs); print('Kubernetes manifests: 25 valid YAML documents')"
 Assert-NativeSuccess "Kubernetes YAML validation"
 git diff --check
 Assert-NativeSuccess "Git whitespace check"

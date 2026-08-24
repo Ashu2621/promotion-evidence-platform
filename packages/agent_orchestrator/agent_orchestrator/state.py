@@ -4,7 +4,9 @@ from typing import NotRequired, TypedDict
 class SourceRecord(TypedDict):
     document_id: str
     filename: str
+    chunk_id: str | None
     line: int
+    source_locator: dict[str, object]
     quote: str
     evidence_id: str
 
@@ -40,11 +42,16 @@ class AgentState(TypedDict):
     inventory: list[dict[str, object]]
     evidence: list[SourceRecord]
     findings: list[FindingRecord]
+    finding_decisions: list[dict[str, object]]
+    committed_findings: list[FindingRecord]
     proposals: list[ProposalRecord]
     decisions: list[dict[str, object]]
     committed_claims: list[CommittedClaim]
     preserved_claims: list[CommittedClaim]
+    superseded_claims: list[CommittedClaim]
     changed_document_ids: list[str]
+    execution_plan: list[str]
+    planning_reason: str
     stage_trace: list[dict[str, object]]
     stage_timings_ms: dict[str, float]
     stage_attempts: dict[str, int]
@@ -57,5 +64,5 @@ class AgentState(TypedDict):
     estimated_cost_usd: float
     result_hash: str
     unchanged_claim_hashes: dict[str, str]
+    change_manifest: dict[str, object]
     review_payload: NotRequired[dict[str, object]]
-

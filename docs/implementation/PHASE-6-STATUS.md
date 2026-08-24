@@ -2,7 +2,7 @@
 
 Status: implementation complete; production deployment pending external inputs  
 Date: 14 August 2026  
-API version: `0.6.0`
+API version: `0.7.0`
 
 ## Outcome
 
@@ -17,14 +17,15 @@ destination are intentionally external and remain required before go-live.
 
 ## Delivered
 
-- Alembic revision `0008_phase6` for unique pre-provisioned OIDC issuer/subject mappings;
+- Alembic revision `0008_phase6` for unique pre-provisioned OIDC issuer/subject mappings, with the
+  current schema advanced through `0013_kafka` for durable Kafka dead-letter handling;
 - fixed-algorithm OIDC/JWT validation plus database-authoritative tenant, user and scope lookup;
 - browser Authorization Code + PKCE support with runtime-injected public OIDC configuration;
 - fail-fast production settings and TLS verification requirements;
 - Redis-backed IP and credential mutation throttling;
 - Prometheus request/error/latency/in-progress metrics and PII-safe JSON logs;
 - API, worker and unprivileged Nginx web images with non-root runtime;
-- 24-resource Kubernetes base: restricted namespace, service accounts, deployments, services,
+- 25-resource Kubernetes base: restricted namespace, service accounts, deployments, services,
   migration job, ingress/TLS, HPA, PDB, probes, resources and allow-list network policies;
 - pinned GitHub CI quality/integration/image jobs, dependency updates and image scan;
 - secret-pattern scanning, Bandit, pip-audit and npm audit gates;
@@ -33,11 +34,13 @@ destination are intentionally external and remain required before go-live.
 
 ## Acceptance evidence
 
-Local database migrated to `0008_phase6`. The final DR drill restored backup `20260813T182812Z` into
-a generated isolated database and round-tripped all 10 private objects with SHA-256 equality. A bounded
+Local database migrated through `0013_kafka`. The final DR drill restored backup `20260814T055347Z` into
+a generated isolated database and round-tripped all 11 private objects with SHA-256 equality. A bounded
 500-request health/readiness run at concurrency 10 returned 500 HTTP 200 responses with 0 transport
 errors, 76.69 requests/second and p95 286.84 ms. Concurrency 25 also returned 500/500 but p95 rose to
-1095.90 ms, so real three-replica cluster load testing remains a production gate.
+1095.90 ms. A later authenticated packet-list run returned 500/500 at concurrency 25 with p95
+472.36 ms; an abrupt 1,000-request/concurrency-100 burst returned every response successfully but
+exceeded the provisional latency target. Real multi-replica cluster autoscaling remains a production gate.
 
 The API, web and worker images were also executed as non-root with read-only filesystems, all Linux
 capabilities dropped and `no-new-privileges`. Browser smoke testing of the hardened web image rendered

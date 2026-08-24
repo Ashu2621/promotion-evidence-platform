@@ -46,28 +46,35 @@ class OutboxPublisher:
         self._settings = settings or get_settings()
         self._dsn = _database_dsn(self._settings)
         producer_config = self._settings.kafka_client_config | {
-                "client.id": "promotion-evidence-outbox-v1",
-                "enable.idempotence": True,
-                "acks": "all",
-                "compression.type": "zstd",
-                "message.timeout.ms": 10_000,
-            }
+            "client.id": "promotion-evidence-outbox-v1",
+            "enable.idempotence": True,
+            "acks": "all",
+            "compression.type": "zstd",
+            "linger.ms": 10,
+            "batch.num.messages": 10_000,
+            "queue.buffering.max.messages": self._settings.kafka_producer_queue_max_messages,
+            "message.timeout.ms": 10_000,
+        }
         self._producer = Producer(producer_config)
 
-    def publish_batch(self, limit: int = 100) -> int:
+    def publish_batch(self, limit: int | None = None) -> int:
+        batch_limit = self._settings.kafka_outbox_batch_size if limit is None else limit
+        if batch_limit < 1 or batch_limit > 1_000:
+            raise ValueError("outbox batch limit must be between 1 and 1000")
         results: dict[UUID, str | None] = {}
         with psycopg.connect(self._dsn, row_factory=dict_row) as connection:
             rows = connection.execute(
                 """
                 SELECT id, tenant_id, aggregate_type, aggregate_id, event_type,
-                       schema_version, payload, correlation_id, created_at, topic
+                       schema_version, payload, correlation_id, created_at, topic, attempts
                 FROM platform.outbox
-                WHERE published_at IS NULL AND next_attempt_at <= clock_timestamp()
+                WHERE published_at IS NULL AND dead_lettered_at IS NULL
+                  AND next_attempt_at <= clock_timestamp()
                 ORDER BY created_at, id
                 FOR UPDATE SKIP LOCKED
                 LIMIT %s
                 """,
-                (limit,),
+                (batch_limit,),
             ).fetchall()
             for row in rows:
                 event_id = row["id"]
@@ -84,16 +91,24 @@ class OutboxPublisher:
                 def delivered(error: Any, _message: Any, *, delivery_id: UUID = event_id) -> None:
                     results[delivery_id] = None if error is None else type(error).__name__
 
-                self._producer.produce(
-                    topic=topic,
-                    key=str(row["aggregate_id"]).encode("utf-8"),
-                    value=encoded,
-                    headers={
-                        "event_id": str(event_id),
-                        "event_type": str(row["event_type"]),
-                    },
-                    on_delivery=delivered,
-                )
+                for queue_attempt in range(2):
+                    try:
+                        self._producer.produce(
+                            topic=topic,
+                            key=str(row["aggregate_id"]).encode("utf-8"),
+                            value=encoded,
+                            headers={
+                                "event_id": str(event_id),
+                                "event_type": str(row["event_type"]),
+                            },
+                            on_delivery=delivered,
+                        )
+                        break
+                    except BufferError:
+                        if queue_attempt == 0:
+                            self._producer.poll(1)
+                        else:
+                            results[event_id] = "PRODUCER_QUEUE_FULL"
                 self._producer.poll(0)
             outstanding = self._producer.flush(10)
             if outstanding:
@@ -114,14 +129,18 @@ class OutboxPublisher:
                     )
                     published += 1
                 else:
+                    next_attempt = int(row["attempts"]) + 1
+                    terminal = next_attempt >= self._settings.kafka_outbox_max_attempts
+                    retry_delay_seconds = min(300, 5 * (2 ** min(next_attempt - 1, 6)))
                     connection.execute(
                         """
                         UPDATE platform.outbox
                         SET attempts=attempts+1, last_error=%s,
-                            next_attempt_at=clock_timestamp() + interval '15 seconds'
+                            next_attempt_at=clock_timestamp() + (%s * interval '1 second'),
+                            dead_lettered_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END
                         WHERE id=%s
                         """,
-                        (str(error)[:200], row["id"]),
+                        (str(error)[:200], retry_delay_seconds, terminal, row["id"]),
                     )
             return published
 
@@ -132,32 +151,32 @@ class LifecycleInboxConsumer:
         self._dsn = _database_dsn(self._settings)
         self._consumer_name = self._settings.kafka_consumer_group
         consumer_config = self._settings.kafka_client_config | {
-                "group.id": self._consumer_name,
-                "auto.offset.reset": "earliest",
-                "enable.auto.commit": False,
-                "isolation.level": "read_committed",
-            }
+            "group.id": self._consumer_name,
+            "auto.offset.reset": "earliest",
+            "enable.auto.commit": False,
+            "isolation.level": "read_committed",
+            "max.poll.interval.ms": 300_000,
+        }
         self._consumer = Consumer(consumer_config)
         self._consumer.subscribe([self._settings.kafka_evidence_topic])
 
     def close(self) -> None:
         self._consumer.close()
 
-    def consume_one(self, timeout_seconds: float = 5.0) -> bool:
-        message = self._consumer.poll(timeout_seconds)
-        if message is None:
-            return False
-        kafka_error = message.error()
-        if kafka_error is not None:
-            if kafka_error.code() == KafkaError._PARTITION_EOF:
-                return False
-            raise KafkaException(kafka_error)
-        message_value = message.value()
-        if message_value is None:
-            raise ValueError("Kafka lifecycle event has no value")
-        encoded = bytes(message_value)
+    def _process_event(self, encoded: bytes) -> None:
         event = json.loads(encoded)
+        if not isinstance(event, dict):
+            raise ValueError("Kafka lifecycle event must be a JSON object")
         event_id = UUID(str(event["id"]))
+        aggregate = event["aggregate"]
+        if not isinstance(aggregate, dict):
+            raise ValueError("Kafka lifecycle aggregate must be a JSON object")
+        schema_version = int(event["schema_version"])
+        if schema_version < 1 or schema_version > 100:
+            raise ValueError("Kafka lifecycle schema version is unsupported")
+        occurred_at = datetime.fromisoformat(str(event["occurred_at"]))
+        if occurred_at.tzinfo is None:
+            raise ValueError("Kafka lifecycle timestamp must include a timezone")
         payload_hash = hashlib.sha256(encoded).digest()
         with psycopg.connect(self._dsn) as connection:
             inserted = connection.execute(
@@ -176,7 +195,6 @@ class LifecycleInboxConsumer:
                 ),
             ).fetchone()
             if inserted is not None:
-                aggregate = event["aggregate"]
                 connection.execute(
                     """
                     INSERT INTO platform.event_log (
@@ -191,9 +209,9 @@ class LifecycleInboxConsumer:
                         str(aggregate["type"]),
                         str(aggregate["id"]),
                         str(event["event_type"]),
-                        int(event["schema_version"]),
+                        schema_version,
                         json.dumps(event["payload"], separators=(",", ":")),
-                        datetime.fromisoformat(str(event["occurred_at"])),
+                        occurred_at,
                     ),
                 )
                 connection.execute(
@@ -214,5 +232,46 @@ class LifecycleInboxConsumer:
                 ).fetchone()
                 if stored_hash is None or bytes(stored_hash[0]) != payload_hash:
                     raise ValueError("Kafka event ID was replayed with different content")
+
+    def _record_dead_letter(self, message: Any, encoded: bytes, error: Exception) -> None:
+        message_key = message.key()
+        with psycopg.connect(self._dsn) as connection:
+            connection.execute(
+                """
+                INSERT INTO platform.kafka_dead_letters (
+                    consumer_name, topic, partition, message_offset, message_key,
+                    payload, error_type, error_message
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (consumer_name, topic, partition, message_offset) DO NOTHING
+                """,
+                (
+                    self._consumer_name,
+                    str(message.topic()),
+                    int(message.partition()),
+                    int(message.offset()),
+                    None if message_key is None else bytes(message_key),
+                    encoded,
+                    type(error).__name__[:100],
+                    str(error)[:500],
+                ),
+            )
+
+    def consume_one(self, timeout_seconds: float = 5.0) -> bool:
+        message = self._consumer.poll(timeout_seconds)
+        if message is None:
+            return False
+        kafka_error = message.error()
+        if kafka_error is not None:
+            if kafka_error.code() == KafkaError._PARTITION_EOF:
+                return False
+            raise KafkaException(kafka_error)
+        message_value = message.value()
+        encoded = b"" if message_value is None else bytes(message_value)
+        try:
+            if message_value is None:
+                raise ValueError("Kafka lifecycle event has no value")
+            self._process_event(encoded)
+        except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, ValueError) as error:
+            self._record_dead_letter(message, encoded, error)
         self._consumer.commit(message=message, asynchronous=False)
         return True

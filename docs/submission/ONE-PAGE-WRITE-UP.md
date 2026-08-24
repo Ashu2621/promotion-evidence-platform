@@ -19,7 +19,7 @@ approve/reject batches were respected, and unchanged-claim hashes were preserved
 latency was 16.309 ms median and 22.557 ms p95 (14.293 ms minimum, 22.557 ms maximum, 2.597 ms sample
 standard deviation). The process-kill proof restored one pending proposal in 18.350 ms with zero duplicate
 logical effects. A separate local health/readiness load sent 500 requests at concurrency 25: 500 returned
-HTTP 200, throughput was 162.92 requests/s and p95 was 389.14 ms against a declared 750 ms limit.
+HTTP 200, throughput was 157.40 requests/s and p95 was 360.90 ms against a declared 750 ms limit.
 
 The offline suite also exercises same-document concurrency, prompt injection, honest zero findings,
 idempotent replay, tenant boundaries, provider contracts and exact-range Word planning. Runs expose
@@ -53,5 +53,5 @@ The committed verification is local Docker Compose, not a managed production dep
 manifests render and satisfy static security gates but have not completed a clean kind installation in this
 workspace. Word pure logic and production build are tested, but the final sideload/save/reopen comparison
 requires a real Word host. Local embeddings are deterministic and credential-free, not production-grade.
-The SuperDocs account used during development reported a free-tier quota, so live checks are intentionally
-bounded and offline tests are the default.
+The SuperDocs development proof is intentionally bounded and dated separately, so offline tests are the
+default and the current hardened review logic is not misrepresented as a newer live-provider run.

@@ -4,6 +4,24 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-Sha256Hex([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $algorithm = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = $algorithm.ComputeHash($stream)
+        }
+        finally {
+            $algorithm.Dispose()
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+    return ([System.BitConverter]::ToString($digest)).Replace("-", "").ToLowerInvariant()
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $backupPath = (Resolve-Path $BackupDirectory).Path
 $databaseDump = Join-Path $backupPath "promotion.dump"
@@ -24,7 +42,7 @@ foreach ($entry in $manifest.files) {
     if (-not $target.StartsWith($backupPath + [System.IO.Path]::DirectorySeparatorChar)) {
         throw "Backup manifest path escapes the selected directory."
     }
-    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
+    $actual = Get-Sha256Hex $target
     if ($actual -ne $entry.sha256) { throw "Bundle checksum mismatch: $($entry.path)" }
 }
 
@@ -50,8 +68,8 @@ try {
     $migration = docker compose --env-file $envFile -f $composeFile exec -T postgres `
         psql --username=promotion_app --dbname=$databaseName --tuples-only --no-align `
         --command "SELECT version_num FROM alembic_version;"
-    if ($LASTEXITCODE -ne 0 -or $migration.Trim() -ne "0008_phase6") {
-        throw "Restored database is not at migration 0008_phase6."
+    if ($LASTEXITCODE -ne 0 -or $migration.Trim() -ne "0013_kafka") {
+        throw "Restored database is not at migration 0013_kafka."
     }
     Write-Output "Database restore drill passed at migration $($migration.Trim())."
     & (Join-Path $repoRoot ".venv\Scripts\python.exe") `

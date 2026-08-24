@@ -76,8 +76,10 @@ class SecurityHeadersMiddleware:
                 headers["Cache-Control"] = "no-store"
                 path = str(scope.get("path", ""))
                 headers["Content-Security-Policy"] = (
-                    "default-src 'none'; script-src https://cdn.jsdelivr.net; "
-                    "style-src https://cdn.jsdelivr.net 'unsafe-inline'; img-src data:; "
+                    "default-src 'none'; "
+                    "script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
+                    "style-src https://cdn.jsdelivr.net 'unsafe-inline'; "
+                    "img-src data: https://fastapi.tiangolo.com; connect-src 'self'; "
                     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
                     if path == "/api/docs"
                     else "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; "

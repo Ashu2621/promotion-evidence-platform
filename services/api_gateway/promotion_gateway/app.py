@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import RedirectResponse
 
+from promotion_gateway.agent_mcp import router as agent_mcp_router
 from promotion_gateway.agent_runs import router as agent_router
 from promotion_gateway.artifacts import router as artifact_router
 from promotion_gateway.auth import router as auth_router
@@ -28,6 +29,7 @@ from promotion_gateway.middleware import (
 )
 from promotion_gateway.observability import ObservabilityMiddleware, configure_logging
 from promotion_gateway.packets import router as packet_router
+from promotion_gateway.proof import router as proof_router
 from promotion_gateway.rate_limit import RateLimitMiddleware
 from promotion_gateway.reviews import router as review_router
 from promotion_gateway.routers.metrics import router as metrics_router
@@ -96,11 +98,13 @@ def create_app() -> FastAPI:
             include_in_schema=False,
         )
     app.include_router(system_router, prefix="/api/v1")
+    app.include_router(agent_mcp_router, prefix="/api/v1")
     app.include_router(metrics_router)
     app.include_router(auth_router, prefix="/api/v1")
     app.include_router(packet_router, prefix="/api/v1")
     app.include_router(artifact_router, prefix="/api/v1")
     app.include_router(agent_router, prefix="/api/v1")
+    app.include_router(proof_router, prefix="/api/v1")
     app.include_router(evidence_router, prefix="/api/v1")
     app.include_router(review_router, prefix="/api/v1")
     app.include_router(document_router, prefix="/api/v1")

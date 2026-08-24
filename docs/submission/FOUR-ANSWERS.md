@@ -1,59 +1,210 @@
-# Four Submission Answers - Candidate Draft
-
-Rewrite these in your own voice before submission. Keep only observations you personally saw.
+# Four Submission Answers
 
 ## 1. What broke?
 
-The main integration mistake was assuming one approval round. A mixed approve/reject request returned a
-revised proposal, so the first test treated valid ongoing work as failure. The fix was to model review as a
-loop: poll -> distinguish change review from continue prompt -> persist exact decisions -> resume -> poll
-again until a terminal state. This exposed why a durable state machine matters more than a “submit once”
-UI.
+The blunt version: the happy path worked, but the state transitions around it
+were easier to misunderstand than they should be. I found four provider/product
+rough edges and two bugs in my own integration.
 
-The documentation/UI exposed several client configurations, but the most useful production contract was
-the official MCP tool catalog itself. I verified the tool list and used upload, async chat, approval and export.
-Long-running operations need explicit in-progress language; otherwise a quiet poll window looks like a
-crash. The provider export returns a secure URL, which must be downloaded without forwarding the bearer
-header to that external URL.
+### Provider/product rough edges
 
-I also initially believed the development account was Pro, but the account-status tool reported a free tier.
-The system now keeps live tests opt-in and small and proves core behavior offline.
+1. **A quiet async job looked dead.** With deeper processing, polling could
+   return no meaningful progress for long enough that I could not tell whether
+   the job was working, stalled, or waiting for me. It eventually continued, so
+   this was not data loss, but it was confusing. Every async response should
+   expose a normalized state, last-progress time, suggested next poll, and a
+   clear stalled/terminal distinction.
 
-## 2. What one number would you watch every morning?
+2. **The account tier did not match my expectation.** I believed the development
+   account was Pro; the account-status tool reported a free tier and a
+   500-operation monthly allowance. That changed the live-test budget. The
+   active key's tier, remaining operations, reset date, and model availability
+   should be visible beside key creation without revealing the secret again.
 
-**Verified approved edits per active team per week.** An edit counts only when a user approved it, it landed
-in the intended location, export verification passed and no later recovery marked it in doubt. This combines
-activation, recurring value and trust. Raw chat messages or generated documents can rise while the product
-still fails to do useful document work; verified approved edits cannot.
+3. **The secure export URL is an easy credential-leak trap.** The export flow
+   returns a signed external URL. A naive client that reuses its API client can
+   forward the SuperDocs bearer token to that host. I prevented that by using a
+   fresh unauthenticated downloader, HTTPS-only URL validation, and redirect
+   restrictions. The docs should call this boundary out in the primary export
+   example.
 
-I would segment it by team cohort and pair it with rejection/revert rate as a guardrail, but I would keep one
-primary number to prevent optimizing vanity usage.
+4. **Configuration examples made the insecure path too convenient.** Several
+   client configurations made it easy to paste a bearer value directly into a
+   JSON file or shell command. That works, but it can leave the key in config,
+   shell history, screenshots, or logs. Environment/secret-manager injection
+   should be the default example; literal-key examples should carry a warning
+   and a short rotation checklist.
 
-## 3. Five features next, in order
+### Bugs in my integration
 
-1. First-class provider reconciliation/in-doubt recovery for timeouts after possible side effects.
-2. Stable cross-format chunk mapping for Word tables, list numbering, images and content controls.
-3. Provider-independent benchmark fixtures for surgical edit fidelity and approval-loop correctness.
-4. Versioned reusable rule/style packs with explainable diffs and rollout controls.
-5. Team-level quality/cost console: verified edits, reject/revert causes, p95 stage latency and operations.
+5. **I incorrectly assumed one review round.** A mixed approve/reject decision
+   correctly produced a revised proposal. My first implementation interpreted
+   that as a failed terminal state and stopped early. I replaced the submit-once
+   flow with a durable loop: poll, distinguish a change review from a continue
+   prompt, persist each item decision, resume, and repeat until an actual
+   terminal state. The provider behaved correctly; the missing multi-round
+   example made the wrong integration easy to write.
 
-I would defer broad integrations and real-time collaboration to make room. I would immediately fix unclear
-quiet processing states, any empty diff caused by nested JSON parsing, and any workflow that loses a
-decision after reload.
+6. **My reviewer-to-employee switch left dead-looking controls.** The role
+   indicator changed, but stale query state and genuinely disabled create/upload
+   controls made the page appear broken. I fixed role-scoped cache invalidation,
+   made the controls actionable role-switch affordances, surfaced switch errors,
+   and added a regression test. This was my UI bug, not a provider bug.
 
-## 4. Development and GTM operations run by agents
+Other confusing details were smaller but real: long jobs need visible elapsed
+time, every billed intent needs an idempotency key, and continuation prompts
+must be rendered differently from proposed document changes. I also learned not
+to treat a successful HTTP response as proof that a document edit landed: I
+reparse the exported DOCX/PDF and verify claims, citations, and source quotes.
 
-I would run bounded loops with durable queues and evidence-based gates. Product signals create ranked
-problem briefs. A research agent clusters support/usage evidence; a planner proposes one measurable
-experiment; coding agents work in isolated branches; independent verifier agents run tests, security scans
-and sibling-case adversarial checks. A human approves the problem, irreversible release and any customer
-communication. Production canaries automatically compare verified-edit success, tail latency, error class,
-reject/revert rate and cost; regression triggers rollback and an incident document maintained by an agent.
+I collected reproducible steps, impact, ownership, workaround, and suggested
+fixes in `docs/submission/SUPERDOCS-FEEDBACK.md`. **Reporting status:** the report
+is prepared locally; no in-app report or email was sent by automation. I would
+submit it through the official channel before final handoff and would not claim
+points for a report that was never sent. None of the remaining provider issues
+blocks the task, so I would not label the report `urgent`. The manual-send,
+attachment-safety, conduct, and automation-disclosure gates are recorded in
+`docs/submission/CONDUCT-COMPLIANCE.md`.
 
-For GTM, agents maintain an approved account/use-case graph from public/licensed sources, draft internal
-research and personalize collateral from a reviewed claim library. Humans choose targets and send every
-message; agents never impersonate users, astroturf, or contact anyone autonomously. Feedback is linked
-back to the feature/experiment that produced it. What breaks first is evaluation quality: if success criteria
-are vague, many agents produce volume rather than truth. The control is one owner per loop, declared
-budgets/stopping rules, sampled human audits and no promotion to production or outbound without measured
-acceptance.
+## 2. If I ran the company, what one number would I watch every morning?
+
+**Weekly Verified Teams:** the number of distinct customer workspaces that, in
+the trailing seven days, approved at least one AI-proposed edit, exported the
+document successfully, passed post-export verification, and did not later mark
+that edit reverted or in doubt.
+
+I would choose this instead of messages, generated documents, edits proposed,
+or total seats. Those can grow while customers receive no trusted outcome.
+Weekly Verified Teams combines activation, recurring use, human acceptance,
+document correctness, and trust in one event. Counting each workspace once also
+stops one power user from hiding weak adoption.
+
+The event must be strict: a chat response does not count; a proposal does not
+count; an approval without a verified export does not count. I would inspect
+cohort retention, reject/revert rate, time to first verified edit, p95 latency,
+and cost per verified edit as diagnostics, but I would keep one headline number
+so the company cannot optimize a basket of vanity metrics.
+
+## 3. Five features I would build next, in order
+
+1. **First-class external-call reconciliation and in-doubt recovery.** Persist
+   an idempotent intent before every provider mutation, record the provider
+   receipt, reconcile ambiguous timeouts, and show the user whether retry is
+   safe. This removes the most dangerous failure: an edit may have happened but
+   the client does not know. Success is zero duplicate effects in fault-injection
+   tests and every timeout resolving to succeeded, failed, or explicitly
+   in-doubt.
+
+2. **Stable cross-format anchors and surgical diffs.** Give paragraphs, tables,
+   list items, images, headers, footnotes, and Word content controls durable
+   identities across upload, edit, and export. Show exactly what changed and
+   prove unaffected regions stayed unchanged. Start with DOCX tables and lists,
+   where text-only chunking fails first.
+
+3. **A provider-independent document-edit evaluation harness.** Ship versioned
+   fixtures, adversarial instructions, expected ranges, mixed-decision loops,
+   export-reparse checks, and recovery fault injection. Run it on every model,
+   prompt, parser, and provider release. Publish precision of changed ranges,
+   citation coverage, unintended-change rate, recovery correctness, latency,
+   and cost—not a single opaque quality score.
+
+4. **Versioned policy, style, and review packs.** Teams should be able to define
+   approved terminology, forbidden claims, citation requirements, tone, and
+   reviewer routing; test a new version on historical documents; inspect the
+   diff; roll it out gradually; and roll it back. Every output should record
+   which pack version produced it.
+
+5. **A workspace reliability and value console.** Show Weekly Verified Teams,
+   time to first verified edit, rejection/revert reasons, stale evidence,
+   in-doubt operations, p95 stage latency, provider operations, and cost per
+   verified edit. Link every aggregate back to an auditable run while preserving
+   tenant access boundaries.
+
+To make room, I would defer a broad integration marketplace, real-time
+multiplayer editing, autonomous outbound actions, and cosmetic generative-design
+features. I would fix immediately: quiet processing states; tier/quota
+visibility; multi-round review examples; any role switch that leaves stale
+permissions; any secret-bearing setup example; any empty or ambiguous diff; and
+any workflow that can lose a human decision after reload.
+
+## 4. How I would make development and GTM operations run themselves
+
+I would automate bounded loops, not create one unconstrained company agent.
+Every loop would have a named owner, typed inputs and outputs, a budget, a stop
+condition, an evaluation set, an audit log, and an escalation path.
+
+### Product and development loops
+
+1. **Signal loop:** PostHog/product events, the in-app bug channel, support
+   tickets, Sentry errors, sales-call notes, and provider failures land in a
+   warehouse. Agents remove duplicates and secrets, cluster symptoms, attach
+   reproduction evidence, estimate affected verified teams, and open ranked
+   Linear/Jira problem briefs. A product owner chooses the problem and success
+   metric; agents do not set the roadmap from message volume.
+
+2. **Discovery/spec loop:** A research agent assembles permitted customer
+   evidence, current behavior, constraints, and prior attempts. A product agent
+   proposes a small experiment, event schema, threat model, rollout plan, and
+   acceptance tests. A human approves the problem, non-goals, privacy boundary,
+   and metric before code starts.
+
+3. **Build loop:** Coding agents work in isolated GitHub branches/worktrees from
+   an approved brief. They update code, migrations, documentation, tests, and
+   observability together. A separate verifier agent receives only the spec and
+   diff, then runs unit/integration/browser tests, static typing, dependency and
+   secret scans, container scanning, adversarial document fixtures, and
+   fault-injection recovery. CI signs the evidence bundle; the author agent
+   cannot grade itself.
+
+4. **Release loop:** Feature flags send the change through shadow, internal,
+   1%, 10%, and wider cohorts. Automated canaries compare verified-edit success,
+   unintended-change rate, rejects/reverts, p95 latency, errors, and cost with a
+   fixed baseline. A regression disables the flag, preserves the incident
+   evidence, and opens a rollback PR. A human approves schema-destructive,
+   security-sensitive, costly, or customer-visible releases.
+
+5. **Reliability loop:** SLO burn, queue age, stuck reviews, provider drift,
+   reconciliation age, and restore drills create bounded repair jobs. Agents can
+   restart an idempotent worker, quarantine a document, or roll back a flag; they
+   cannot destroy customer data, weaken a security control, or declare an
+   in-doubt provider mutation successful. Humans own incident command and the
+   final external postmortem.
+
+### GTM loops
+
+1. **Market map:** Agents maintain an account/use-case graph from public or
+   licensed sources, record why a workflow fits, and expire stale evidence.
+   Humans select segments and target accounts. Scraping behind access controls,
+   guessed personal data, and autonomous outreach are prohibited.
+
+2. **Proof and content:** Agents turn approved product evidence into a claim
+   library, case-study drafts, security answers, demos, and account-specific
+   hypotheses. A verifier rejects any sentence without a current source or with
+   an unapproved customer name. Legal/brand owners approve reusable claims.
+
+3. **Outbound preparation:** Agents may draft a brief and a message in the CRM,
+   but a human chooses the recipient, edits the claim, and presses Send. Rate,
+   consent, suppression, regional rules, and attribution are enforced in code.
+   Agents never impersonate a customer or employee and never contact anyone
+   autonomously.
+
+4. **Inbound and sales execution:** Agents qualify inbound requests against
+   declared criteria, prepare discovery questions, update CRM fields from
+   approved call notes, draft follow-ups, and assemble a proof environment.
+   Humans run discovery, pricing, negotiation, commitments, and every external
+   communication.
+
+5. **Learning loop:** Product usage, trial outcomes, objections, verified value,
+   churn reasons, and support cost link back to the original hypothesis. Agents
+   recommend continue/change/stop; a weekly human review allocates budget and
+   retires loops whose evidence does not improve.
+
+The first thing to break will be **evaluation quality**, not agent capacity. If
+the reward is “tickets closed” or “messages sent,” 100 agents will manufacture
+activity and correlated errors faster than humans can inspect them. Next come
+stale context, excessive permissions, duplicate side effects, model/provider
+drift, and runaway cost. The controls are versioned holdout evaluations,
+independent verification, least-privilege short-lived credentials, idempotency
+and reconciliation, sampled human audits, hard budgets, canaries, and automatic
+stopping. Humans stay responsible for strategy, irreversible releases, access
+policy, legal claims, pricing, hiring, customer commitments, and outbound Send.

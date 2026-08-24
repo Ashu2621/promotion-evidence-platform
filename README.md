@@ -56,6 +56,11 @@ Canonical business data will live in PostgreSQL. Kafka transports durable lifecy
 - All demo/test inputs are synthetic.
 - Missing authorization, evidence, version, chunk, or Word range fails closed.
 
+Application ingestion accepts PDF, DOCX, UTF-8 Markdown (`.md`/`.markdown`), UTF-8 text and
+validated KPI CSV. The filesystem watcher intentionally accepts only text-native `.txt`, `.md`, `.csv`,
+`.html` and `.htm` because it performs focused text deltas; PDF/DOCX enter through the application
+upload pipeline. The public Promotion Packet Builder declares its own provider-native set and limits.
+
 ## Local prerequisites
 
 - Python 3.12+
@@ -66,13 +71,28 @@ Canonical business data will live in PostgreSQL. Kafka transports durable lifecy
 `kubectl` is needed to render the production Kubernetes base. A real Kubernetes cluster is required
 only for the pending target-environment acceptance gate.
 
-## Bootstrap
+## One-command fresh-clone start
+
+From a fresh clone, the following single command creates local configuration and the virtual environment,
+installs locked Python/Node dependencies, starts all five infrastructure dependencies, migrates/seeds the
+database, and starts the API, web app, worker, scheduler and lifecycle consumer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start_local.ps1
+```
+
+Open `http://127.0.0.1:5173`. Logs and the recoverable process registry live under the ignored
+`runtime/local/` directory. Stop everything with
+`powershell -ExecutionPolicy Bypass -File scripts\stop_local.ps1`.
+
+## Manual bootstrap
 
 ```powershell
 Copy-Item .env.example .env
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -r requirements-lock.txt
+.\.venv\Scripts\python -m pip install --no-deps -e .
 npm install
 npm run infra:up
 npm run db:bootstrap
@@ -80,7 +100,27 @@ npm run db:bootstrap
 
 Set `SUPERDOCS_API_KEY` only in the ignored `.env` file or your secret manager. Do not paste it into source files or command history.
 
+`requirements-lock.txt` pins the local verification environment; `requirements-prod-lock.txt` is the
+smaller exact production-image dependency set. Python images install the production lock first and then
+install this project with `--no-deps`, so a rebuild cannot silently resolve newer transitive versions.
+
 ## Run quality checks
+
+The lifecycle runner covers this self-contained repository and writes machine-readable and
+Markdown evidence reports:
+
+```powershell
+npm run lifecycle:inventory
+npm run lifecycle:quick
+npm run lifecycle:full
+```
+
+The full profile adds local infrastructure, migrations, integration tests,
+container builds and high/critical CVE scans, an authenticated load benchmark,
+and an isolated backup/restore drill. Production publishing and deployment stay
+approval-gated. See
+[`docs/operations/ENGINEERING-LIFECYCLE.md`](docs/operations/ENGINEERING-LIFECYCLE.md)
+for profile details.
 
 ```powershell
 .\.venv\Scripts\python -m ruff check .
@@ -92,7 +132,7 @@ npm run infra:config
 .\scripts\verify.ps1
 ```
 
-## Run locally
+## Manual component start
 
 ```powershell
 npm run infra:up
@@ -130,6 +170,27 @@ Local OpenAPI documentation is available at `http://127.0.0.1:8000/api/docs`.
 Start the synthetic employee session from the web application; the browser receives an
 HttpOnly cookie and never receives the SuperDocs credential.
 
+### Evidence Replay / Proof Mode
+
+The release-candidate Evidence Replay surface reconstructs a run without making a new
+model/provider call. It exposes tenant-scoped, bounded read APIs for run selection, claim/source
+proof and independent verification:
+
+- `GET /api/v1/packets/{packet_id}/agent/runs`
+- `GET /api/v1/packets/{packet_id}/agent/runs/{run_id}/proof`
+- `GET /api/v1/packets/{packet_id}/agent/runs/{run_id}/proof/verify`
+
+Every generated claim includes its exact source identity and quote (redacted when the actor lacks
+`artifacts:read`), before/after content, reviewer decision, and current/previous SHA-256. Incremental
+runs prove preserved claims against both run states. Run events are append-only and hash-chained;
+the verification endpoint recomputes claim, citation, event-chain and existing export-manifest
+checks. The visual event replay happens in the browser from stored events and never mutates state.
+
+The same web application exposes the durable agent control and exact source evidence inside each
+selected packet. Start a normal run or a deterministic recovery demo, then switch to the reviewer
+role for retry/skip/escalate and item-level decisions. This surface is available from the single
+fresh-clone start at `http://127.0.0.1:5173/#agent-workflow`.
+
 Local hashing supplies Phase 2 embeddings and classification, so it requires no external AI
 credential. Production deployments must use TLS for Qdrant and secret-manager-backed service
 credentials.
@@ -158,8 +219,10 @@ See [`docs/operations/PRODUCTION-RUNBOOK.md`](docs/operations/PRODUCTION-RUNBOOK
 ## SuperDocs connectivity
 
 The connectivity check is backend-only and initializes the official MCP server, discovers the
-required tools and performs its health check. The application defaults to Streamable HTTP MCP; the
-REST adapter remains available as a compatibility fallback.
+required tools and performs its health check. The complete upload/edit/review/export contract uses
+Streamable HTTP MCP. The REST adapter intentionally covers edit/review/export compatibility only; it is
+not advertised as an ingest fallback. Files above 100 KB can use the client's presigned streaming path,
+up to the provider's declared 100 MB limit.
 
 ```powershell
 $env:SUPERDOCS_LIVE_TESTS='true'
@@ -198,7 +261,7 @@ settings so a task-pane reload can resume without duplicating already-applied te
 apps/                   Web and Word clients
 services/               Gateway and domain services
 packages/               Shared versioned contracts and reusable libraries
-infrastructure/         Compose, Helm and kind assets
+infrastructure/         Compose, Kustomize, migrations and synthetic seed assets
 tests/                  Unit, contract, integration and live tests
 docs/                   ADRs, runbooks and implementation notes
 ```

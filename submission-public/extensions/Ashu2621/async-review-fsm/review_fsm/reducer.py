@@ -11,6 +11,7 @@ from review_fsm.models import (
     ReviewState,
     TransitionResult,
 )
+from review_fsm.transitions import rule_for
 
 
 def _command(event: ReviewEvent, command_type: CommandType) -> Command:
@@ -27,11 +28,14 @@ def _transition(
     next_state: ReviewState,
     command_types: Iterable[CommandType] = (),
 ) -> TransitionResult:
+    context = dict(snapshot.context)
+    context.update(event.payload)
     next_snapshot = snapshot.model_copy(
         update={
             "state": next_state,
             "version": snapshot.version + 1,
             "processed_event_ids": snapshot.processed_event_ids | {event.event_id},
+            "context": context,
         }
     )
     return TransitionResult(
@@ -70,57 +74,14 @@ def reduce(snapshot: ReviewSnapshot, event: ReviewEvent) -> TransitionResult:
     state = snapshot.state
     event_type = event.type
 
-    if event_type is ReviewEventType.CANCEL:
-        return _transition(snapshot, event, ReviewState.CANCELLED, (CommandType.CANCEL_JOB,))
-    if event_type is ReviewEventType.RECOVERY_NEEDED:
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.RECOVERY_REQUIRED,
-            (CommandType.RECONCILE_JOB,),
+    rule = rule_for(state, event_type)
+    if rule is None:
+        raise ReviewTransitionError(
+            code="INVALID_TRANSITION",
+            message=f"{event_type.value} is invalid from {state.value}.",
         )
-    if event_type is ReviewEventType.PROVIDER_FAILED and state in {
-        ReviewState.SUBMITTED,
-        ReviewState.WORKING,
-        ReviewState.RESUMING,
-        ReviewState.RECOVERY_REQUIRED,
-    }:
-        return _transition(snapshot, event, ReviewState.FAILED, (CommandType.PUBLISH_STATE,))
 
-    transition = (state, event_type)
-    if transition == (ReviewState.IDLE, ReviewEventType.SUBMIT):
-        return _transition(snapshot, event, ReviewState.SUBMITTED, (CommandType.START_JOB,))
-    if transition == (ReviewState.SUBMITTED, ReviewEventType.PROVIDER_STARTED):
-        return _transition(snapshot, event, ReviewState.WORKING, (CommandType.POLL_JOB,))
-    if transition in {
-        (ReviewState.WORKING, ReviewEventType.POLL_TICK),
-        (ReviewState.RESUMING, ReviewEventType.POLL_TICK),
-    }:
-        return _transition(snapshot, event, state, (CommandType.POLL_JOB,))
-    if transition in {
-        (ReviewState.WORKING, ReviewEventType.PROPOSALS_READY),
-        (ReviewState.RESUMING, ReviewEventType.PROPOSALS_READY),
-    }:
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.AWAITING_REVIEW,
-            (CommandType.PERSIST_PROPOSALS, CommandType.PUBLISH_STATE),
-        )
-    if transition in {
-        (ReviewState.WORKING, ReviewEventType.CONTINUE_REQUIRED),
-        (ReviewState.RESUMING, ReviewEventType.CONTINUE_REQUIRED),
-    }:
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.AWAITING_CONTINUE,
-            (CommandType.PUBLISH_STATE,),
-        )
-    if transition in {
-        (ReviewState.AWAITING_REVIEW, ReviewEventType.DECISIONS_RECORDED),
-        (ReviewState.PARTIALLY_DECIDED, ReviewEventType.DECISIONS_RECORDED),
-    }:
+    if event_type is ReviewEventType.DECISIONS_RECORDED:
         remaining_count = event.payload.get("remaining_count", 0)
         if not isinstance(remaining_count, int) or remaining_count < 0:
             raise ReviewTransitionError(
@@ -130,29 +91,8 @@ def reduce(snapshot: ReviewSnapshot, event: ReviewEvent) -> TransitionResult:
         next_state = (
             ReviewState.PARTIALLY_DECIDED if remaining_count > 0 else ReviewState.RESUMING
         )
-        return _transition(
-            snapshot,
-            event,
-            next_state,
-            (CommandType.SUBMIT_DECISIONS, CommandType.PUBLISH_STATE),
-        )
-    if transition == (ReviewState.PARTIALLY_DECIDED, ReviewEventType.PROVIDER_RESUMED):
-        return _transition(snapshot, event, ReviewState.RESUMING, (CommandType.POLL_JOB,))
-    if transition == (ReviewState.AWAITING_CONTINUE, ReviewEventType.CONTINUE):
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.RESUMING,
-            (CommandType.SUBMIT_CONTINUE,),
-        )
-    if transition == (ReviewState.AWAITING_CONTINUE, ReviewEventType.STOP):
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.PARTIAL_STOPPED,
-            (CommandType.SUBMIT_STOP, CommandType.PUBLISH_STATE),
-        )
-    if transition == (ReviewState.RECOVERY_REQUIRED, ReviewEventType.RECONCILED):
+        return _transition(snapshot, event, next_state, rule.commands)
+    if event_type is ReviewEventType.RECONCILED:
         recovered_state = event.payload.get("recovered_state")
         try:
             next_state = ReviewState(str(recovered_state))
@@ -161,25 +101,11 @@ def reduce(snapshot: ReviewSnapshot, event: ReviewEvent) -> TransitionResult:
                 code="INVALID_RECOVERED_STATE",
                 message="The reconciliation result contains an invalid state.",
             ) from exc
-        if next_state in {ReviewState.IDLE, ReviewState.SUBMITTED}:
+        if next_state not in rule.targets:
             raise ReviewTransitionError(
                 code="UNSAFE_RECOVERED_STATE",
-                message="Reconciliation cannot move backward to an initial state.",
+                message="Reconciliation returned a state that cannot be restored safely.",
             )
-        return _transition(snapshot, event, next_state, (CommandType.PUBLISH_STATE,))
-    if event_type is ReviewEventType.PROVIDER_COMPLETED and state in {
-        ReviewState.WORKING,
-        ReviewState.RESUMING,
-    }:
-        return _transition(
-            snapshot,
-            event,
-            ReviewState.FINISHED,
-            (CommandType.PUBLISH_STATE,),
-        )
-
-    raise ReviewTransitionError(
-        code="INVALID_TRANSITION",
-        message=f"{event_type.value} is invalid from {state.value}.",
-    )
-
+        return _transition(snapshot, event, next_state, rule.commands)
+    next_state = state if event_type is ReviewEventType.POLL_TICK else rule.targets[0]
+    return _transition(snapshot, event, next_state, rule.commands)

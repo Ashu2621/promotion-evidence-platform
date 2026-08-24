@@ -23,7 +23,10 @@
     "processing:dispatch": ".\\.venv\\Scripts\\python.exe scripts\\dispatch_processing_jobs.py",
     "events:publish": ".\\.venv\\Scripts\\python.exe scripts\\publish_outbox.py",
     "events:consume": ".\\.venv\\Scripts\\python.exe scripts\\consume_lifecycle_event.py",
-    "vectors:rebuild": ".\\.venv\\Scripts\\python.exe scripts\\rebuild_vector_index.py --replace"
+    "vectors:rebuild": ".\\.venv\\Scripts\\python.exe scripts\\rebuild_vector_index.py --replace",
+    "lifecycle:inventory": ".\\.venv\\Scripts\\python.exe scripts\\engineering_lifecycle.py --profile inventory",
+    "lifecycle:quick": ".\\.venv\\Scripts\\python.exe scripts\\engineering_lifecycle.py --profile quick",
+    "lifecycle:full": ".\\.venv\\Scripts\\python.exe scripts\\engineering_lifecycle.py --profile full-local"
   },
   "engines": {
     "node": ">=24",

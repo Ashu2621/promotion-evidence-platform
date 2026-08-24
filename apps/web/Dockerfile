@@ -10,6 +10,9 @@ COPY packages/contracts-typescript packages/contracts-typescript
 RUN npm run build --workspace @promotion/web
 
 FROM nginxinc/nginx-unprivileged:1.29.4-alpine3.23
+USER root
+RUN apk upgrade --no-cache \
+    && apk del --no-cache curl
 COPY apps/web/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /workspace/apps/web/dist /usr/share/nginx/html
 USER 101

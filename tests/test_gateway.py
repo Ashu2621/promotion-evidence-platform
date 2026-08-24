@@ -132,4 +132,39 @@ async def test_local_docs_alias_and_csp_allow_swagger_assets() -> None:
 
     assert response.status_code == 200
     assert "Swagger UI" in response.text
-    assert "script-src https://cdn.jsdelivr.net" in response.headers["content-security-policy"]
+    policy = response.headers["content-security-policy"]
+    assert "script-src https://cdn.jsdelivr.net 'unsafe-inline'" in policy
+    assert "connect-src 'self'" in policy
+    assert "img-src data: https://fastapi.tiangolo.com" in policy
+
+
+@pytest.mark.asyncio
+async def test_agent_mcp_exposes_the_complete_machine_gate_surface() -> None:
+    app = create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        authenticated = await client.post(
+            "/api/v1/auth/demo/session", json={"persona": "employee"}
+        )
+        assert authenticated.status_code == 200
+        initialized = await client.post(
+            "/api/v1/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        )
+        listed = await client.post(
+            "/api/v1/mcp",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        )
+    assert initialized.status_code == 200
+    assert initialized.json()["result"]["serverInfo"]["name"] == (
+        "promotion-evidence-agent"
+    )
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert names == {
+        "start_agent_run",
+        "get_agent_run",
+        "decide_agent_branch",
+        "review_agent_items",
+        "get_agent_history",
+    }

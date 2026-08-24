@@ -13,6 +13,7 @@ import {
 } from "./api";
 import ReviewWorkspace from "./ReviewWorkspace";
 import DocumentWorkspace from "./DocumentWorkspace";
+import AgentWorkspace from "./AgentWorkspace";
 import { beginOidcSignIn, productionAuthEnabled } from "./auth";
 
 function errorMessage(error: unknown): string {
@@ -99,7 +100,9 @@ export default function PacketWorkspace() {
     mutationFn: startDemoSession,
     onSuccess: async (data) => {
       queryClient.setQueryData(["current-session"], data);
-      await queryClient.invalidateQueries({ queryKey: ["packets"] });
+      await queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "current-session",
+      });
     },
   });
   const productionLogin = useMutation({ mutationFn: beginOidcSignIn });
@@ -197,9 +200,13 @@ export default function PacketWorkspace() {
             type="button"
             onClick={() => login.mutate(canWrite ? "reviewer" : "employee")}
             disabled={login.isPending}
+            aria-busy={login.isPending}
           >
-            Switch to {canWrite ? "reviewer" : "employee"}
+            {login.isPending ? "Switching role…" : `Switch to ${canWrite ? "reviewer" : "employee"}`}
           </button>}
+          {login.isError && <p className="formError roleSwitchError" role="alert">
+            {errorMessage(login.error)}
+          </p>}
         </div>
       </div>
 
@@ -208,6 +215,10 @@ export default function PacketWorkspace() {
           className="workspacePanel"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!canWrite) {
+              login.mutate("employee");
+              return;
+            }
             create.mutate({ title, target_role: targetRole, target_level: targetLevel,
               idempotencyKey: createKey });
           }}
@@ -216,8 +227,14 @@ export default function PacketWorkspace() {
           <label>Packet title<input value={title} onChange={(event) => { setTitle(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} minLength={3} maxLength={120} required /></label>
           <label>Target role<input value={targetRole} onChange={(event) => { setTargetRole(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} required /></label>
           <label>Target level<input value={targetLevel} onChange={(event) => { setTargetLevel(event.target.value); setCreateKey(`packet-${crypto.randomUUID()}`); }} required /></label>
-          <button type="submit" disabled={create.isPending || !canWrite}>
-            {!canWrite ? "Employee role required" : create.isPending ? "Creating…" : "Create packet"}
+          <button
+            type={canWrite ? "submit" : "button"}
+            disabled={canWrite ? create.isPending : login.isPending}
+            onClick={!canWrite ? () => login.mutate("employee") : undefined}
+          >
+            {!canWrite
+              ? login.isPending ? "Switching role…" : "Switch to employee to create packet"
+              : create.isPending ? "Creating…" : "Create packet"}
           </button>
           {create.isError && <p className="formError" role="alert">{errorMessage(create.error)}</p>}
         </form>
@@ -261,6 +278,10 @@ export default function PacketWorkspace() {
           className="workspacePanel"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!canWrite) {
+              login.mutate("employee");
+              return;
+            }
             if (file) upload.mutate({ file, idempotencyKey: uploadKey });
           }}
         >
@@ -268,8 +289,14 @@ export default function PacketWorkspace() {
           <h3>Private artifact intake</h3>
           <p>{selectedPacket ? "PDF, DOCX, Markdown, TXT or KPI CSV." : "Select a packet first."}</p>
           <label className="fileInput">Synthetic evidence file<input type="file" accept=".pdf,.docx,.md,.markdown,.txt,.csv" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setUploadKey(`artifact-${crypto.randomUUID()}`); }} disabled={!selectedPacket || !canWrite} /></label>
-          <button type="submit" disabled={!selectedPacket || !file || upload.isPending || !canWrite}>
-            {!canWrite ? "Employee role required" : upload.isPending ? "Validating and storing…" : "Upload artifact"}
+          <button
+            type={canWrite ? "submit" : "button"}
+            disabled={canWrite ? !selectedPacket || !file || upload.isPending : login.isPending}
+            onClick={!canWrite ? () => login.mutate("employee") : undefined}
+          >
+            {!canWrite
+              ? login.isPending ? "Switching role…" : "Switch to employee to upload evidence"
+              : upload.isPending ? "Validating and storing…" : "Upload artifact"}
           </button>
           {upload.isError && <p className="formError" role="alert">{errorMessage(upload.error)}</p>}
           {upload.isSuccess && <p className="formSuccess" role="status">Artifact accepted into quarantine.</p>}
@@ -329,6 +356,7 @@ export default function PacketWorkspace() {
       {selectedPacket && (
         <ReviewWorkspace packetId={selectedPacket} canDecide={session.data.persona === "reviewer"} />
       )}
+      {selectedPacket && <AgentWorkspace packetId={selectedPacket} persona={session.data.persona} />}
       {selectedPacket && <DocumentWorkspace packetId={selectedPacket} persona={session.data.persona} />}
     </section>
   );

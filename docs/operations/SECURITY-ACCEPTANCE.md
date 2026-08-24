@@ -24,15 +24,18 @@ Decision: local release candidate; production deployment approval pending extern
 ## Verified locally
 
 - strict Ruff and mypy checks;
-- Bandit with only narrowly documented safe-query suppressions;
+- Bandit with no reported findings;
 - installed third-party Python packages and npm packages: zero known vulnerabilities;
-- Kubernetes base renders 24 valid YAML documents;
-- web image validates as non-root with a read-only root filesystem and all Linux capabilities dropped;
-- isolated PostgreSQL restore reached `0008_phase6`; 9/9 object hashes round-tripped;
+- Kubernetes base renders 25 valid YAML documents;
+- API, worker and web images validate as non-root/read-only compatible; the final locally scanned
+  images have zero fixable high or critical Docker Scout findings;
+- a fresh isolated PostgreSQL restore reached `0013_kafka`; all 11 object hashes round-tripped;
 - 500 health/readiness requests at concurrency 10: 500 HTTP 200, 0 transport failures, p95 286.84 ms;
-- stress observation at concurrency 25: 500 HTTP 200, 0 transport failures, p95 1095.90 ms. This is
-  above the provisional 750 ms SLO for a single local process and must be retested against the
-  three-replica Kubernetes release before production approval.
+- authenticated packet-list read: 500/500 HTTP 200 at concurrency 25, 0 transport failures,
+  104.75 requests/second and p95 472.36 ms;
+- abrupt local burst: 1,000/1,000 HTTP 200 at concurrency 100 with 0 transport failures, but the
+  single-host p95 exceeded 750 ms. Correct overload behavior is proven locally; production latency
+  and autoscaling are not.
 
 ## Pending production gates
 
@@ -41,5 +44,7 @@ Decision: local release candidate; production deployment approval pending extern
 - enforce NetworkPolicy with a compatible CNI and restrict egress to actual destination CIDRs;
 - run image CVE scan/SBOM/signature policy in the target registry;
 - perform real-cluster load/failover and backup/PITR tests;
+- scale Kafka consumers from consumer lag/oldest-job external metrics, then verify partition-aware
+  scaling and dead-letter alerting;
 - approve RPO/RTO, monitoring routes, alert thresholds, privacy retention and incident ownership;
 - external penetration test and threat-model sign-off.

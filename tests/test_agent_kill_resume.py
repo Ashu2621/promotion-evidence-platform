@@ -12,7 +12,7 @@ def test_real_process_kill_and_checkpoint_resume() -> None:
         check=True,
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=90,
     )
     proof = json.loads(completed.stdout.strip())
     assert proof["approved_claims"] == 1

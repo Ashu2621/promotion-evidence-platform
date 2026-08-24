@@ -18,7 +18,7 @@ records original object-key mappings and hashes every file. A `COMPLETE` marker 
 The completion marker is deliberately outside the bundle hash list because it changes from
 `INCOMPLETE` to `COMPLETE` only after every immutable payload hash has been recorded.
 Restore refuses incomplete bundles or path escapes, restores PostgreSQL into a generated isolated
-database, verifies migration `0008_phase6`, uploads objects to a generated temporary bucket, compares
+database, verifies migration `0013_kafka`, uploads objects to a generated temporary bucket, compares
 every restored hash, and then cleans up only names matching strict drill prefixes.
 
 ## Production adaptation

@@ -1,4 +1,5 @@
 import argparse
+import os
 import re
 from pathlib import Path
 
@@ -12,6 +13,7 @@ _EXCLUDED_PARTS = {
     "node_modules",
     "output",
     "logs",
+    "runtime",
     ".data",
 }
 _EXCLUDED_NAMES = {".env"}
@@ -42,17 +44,22 @@ _PATTERNS = {
 
 
 def _files(root: Path) -> list[Path]:
-    return sorted(
-        (
-            path
-            for path in root.rglob("*")
-            if path.is_file()
-            and path.name not in _EXCLUDED_NAMES
-            and not any(part in _EXCLUDED_PARTS for part in path.relative_to(root).parts)
-            and path.suffix.lower() in _TEXT_SUFFIXES
-        ),
-        key=lambda path: str(path).casefold(),
-    )
+    files: list[Path] = []
+    for current, directory_names, file_names in os.walk(root, followlinks=False):
+        directory_names[:] = sorted(
+            name
+            for name in directory_names
+            if name not in _EXCLUDED_PARTS and not (Path(current) / name).is_symlink()
+        )
+        for name in file_names:
+            path = Path(current) / name
+            if (
+                name not in _EXCLUDED_NAMES
+                and not path.is_symlink()
+                and path.suffix.lower() in _TEXT_SUFFIXES
+            ):
+                files.append(path)
+    return sorted(files, key=lambda path: str(path).casefold())
 
 
 def main() -> None:

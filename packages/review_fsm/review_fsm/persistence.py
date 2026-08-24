@@ -2,6 +2,8 @@ import asyncio
 from collections.abc import Callable
 from typing import Protocol
 
+from pydantic import JsonValue
+
 from review_fsm.models import Command, ReviewEvent, ReviewSnapshot, TransitionResult
 
 
@@ -85,10 +87,18 @@ class ReviewRuntime:
         self._persistence = persistence
         self._after_commit = after_commit
 
-    async def create(self, batch_id: str) -> ReviewSnapshot:
-        snapshot = ReviewSnapshot(batch_id=batch_id)
+    async def create(
+        self,
+        batch_id: str,
+        *,
+        context: dict[str, JsonValue] | None = None,
+    ) -> ReviewSnapshot:
+        snapshot = ReviewSnapshot(batch_id=batch_id, context=context or {})
         await self._persistence.create(snapshot)
         return snapshot
+
+    async def load(self, batch_id: str) -> ReviewSnapshot | None:
+        return await self._persistence.load(batch_id)
 
     async def dispatch(self, event: ReviewEvent) -> TransitionResult:
         from review_fsm.reducer import reduce

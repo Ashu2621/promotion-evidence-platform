@@ -28,8 +28,9 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - run: python -m pip install --upgrade pip && python -m pip install -r requirements-lock.txt && python -m pip install --no-deps -e .
       - run: npm ci --ignore-scripts
+      - run: python scripts/engineering_lifecycle.py --profile inventory --report-dir /tmp/lifecycle
       - run: python -m ruff check .
       - run: python -m mypy services packages tests
       - run: python -m bandit -c pyproject.toml -r services packages scripts -q
@@ -43,7 +44,7 @@ jobs:
       - run: npm run lint && npm run typecheck && npm test && npm run build
       - run: npm audit --audit-level=high
       - run: kubectl kustomize infrastructure/kubernetes/base > /tmp/promotion.yaml
-      - run: python -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/promotion.yaml'))); assert len(docs)==24"
+      - run: python -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/promotion.yaml'))); assert len(docs)==25 and all(isinstance(item,dict) for item in docs)"
 
   images:
     runs-on: ubuntu-24.04
@@ -82,7 +83,18 @@ jobs:
           image-ref: promotion-api:ci
           format: table
           severity: CRITICAL,HIGH
-          ignore-unfixed: true
+          exit-code: "1"
+      - uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: promotion-worker:ci
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+      - uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: promotion-web:ci
+          format: table
+          severity: CRITICAL,HIGH
           exit-code: "1"
 
   integration:
@@ -96,7 +108,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - run: python -m pip install --upgrade pip && python -m pip install -r requirements-lock.txt && python -m pip install --no-deps -e .
       - name: Create synthetic CI configuration
         shell: bash
         run: |
@@ -113,3 +125,5 @@ jobs:
       - run: docker compose --env-file .env -f infrastructure/compose/docker-compose.yml up -d --wait
       - run: python scripts/bootstrap_database.py
       - run: python -m pytest -m "integration and not live" -W error
+      - if: always()
+        run: docker compose --env-file .env -f infrastructure/compose/docker-compose.yml down --volumes

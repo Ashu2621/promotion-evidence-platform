@@ -56,6 +56,10 @@ class Settings(BaseSettings):
         "postgresql+psycopg://promotion_app:local@127.0.0.1:55432/promotion"
     )
     database_tls_required: bool = False
+    database_pool_size: int = Field(default=5, ge=1, le=100)
+    database_max_overflow: int = Field(default=5, ge=0, le=100)
+    database_pool_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    database_command_timeout_seconds: float = Field(default=30, gt=0, le=300)
     kafka_bootstrap_servers: str = "127.0.0.1:9092"
     kafka_evidence_topic: str = "promotion.evidence.lifecycle.v1"
     kafka_consumer_group: str = "promotion-evidence-projection-v1"
@@ -63,6 +67,9 @@ class Settings(BaseSettings):
     kafka_sasl_mechanism: Literal["PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"] = "SCRAM-SHA-512"
     kafka_sasl_username: str = ""
     kafka_sasl_password: SecretStr = SecretStr("")
+    kafka_outbox_batch_size: int = Field(default=100, ge=1, le=1_000)
+    kafka_outbox_max_attempts: int = Field(default=10, ge=1, le=100)
+    kafka_producer_queue_max_messages: int = Field(default=100_000, ge=1_000, le=1_000_000)
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
     qdrant_url: str = "http://127.0.0.1:6333"
     qdrant_api_key: SecretStr = SecretStr("")
@@ -168,7 +175,20 @@ class Settings(BaseSettings):
 
     @property
     def client_origins(self) -> list[str]:
-        return list(dict.fromkeys((self.web_origin, self.word_addin_origin)))
+        origins = [self.web_origin, self.word_addin_origin]
+        if self.app_env != "production":
+            # The monorepo UI uses 5173 and the independently deployable review
+            # console uses 5174. Keep local aliases explicit; production still
+            # accepts only the configured HTTPS origin.
+            origins.extend(
+                (
+                    "http://127.0.0.1:5173",
+                    "http://localhost:5173",
+                    "http://127.0.0.1:5174",
+                    "http://localhost:5174",
+                )
+            )
+        return list(dict.fromkeys(origin.rstrip("/") for origin in origins))
 
     @property
     def oidc_configured(self) -> bool:
@@ -180,10 +200,11 @@ class Settings(BaseSettings):
         return configured or self.demo_auth_secret.get_secret_value()
 
     @property
-    def kafka_client_config(self) -> dict[str, str]:
-        result = {
+    def kafka_client_config(self) -> dict[str, str | int]:
+        result: dict[str, str | int] = {
             "bootstrap.servers": self.kafka_bootstrap_servers,
             "security.protocol": self.kafka_security_protocol,
+            "socket.timeout.ms": 10_000,
         }
         if self.kafka_security_protocol == "SASL_SSL":
             result.update(
