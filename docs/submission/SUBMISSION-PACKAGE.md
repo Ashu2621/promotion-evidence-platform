@@ -13,7 +13,7 @@ human-owned upload or GitHub action. Do not mark the overall submission complete
 | Task 2 Promotion Packet Builder PR | `https://github.com/superdocsapp/superdocs-builds/pull/150` |
 | S2 crash-resume PR | `https://github.com/superdocsapp/superdocs-builds/pull/151` |
 | S3 async review FSM PR | `https://github.com/superdocsapp/superdocs-builds/pull/152` |
-| S1 public case-study post | `PENDING-PUBLIC-CASE-STUDY-URL` |
+| S1 public case-study post | `https://www.linkedin.com/pulse/what-took-make-promotion-packet-agent-refuse-claims-ashutosh-sharma-bxhhc/` |
 
 Task 2 and S2 both belong under `use-cases/Ashu2621/`; S3 belongs under
 `extensions/Ashu2621/`. The public folders in `submission-public/` are self-contained copies prepared
