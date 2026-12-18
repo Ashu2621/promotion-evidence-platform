@@ -2,7 +2,7 @@
 
 Status: asynchronous evidence-processing vertical slice running and verified  
 Date: 13 August 2026  
-Branch: `codex/phase0-bootstrap`
+Branch: `phase0-bootstrap`
 
 ## Outcome
 

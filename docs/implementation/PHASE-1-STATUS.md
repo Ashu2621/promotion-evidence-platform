@@ -2,7 +2,7 @@
 
 Status: packet and evidence-intake vertical slice running and verified  
 Date: 13 August 2026  
-Branch: `codex/phase0-bootstrap`
+Branch: `phase0-bootstrap`
 
 ## Outcome
 

@@ -2,7 +2,7 @@
 
 Status: reviewed rubric coverage and citation-backed claims running and verified  
 Date: 13 August 2026  
-Branch: `codex/phase0-bootstrap`
+Branch: `phase0-bootstrap`
 
 ## Outcome
 

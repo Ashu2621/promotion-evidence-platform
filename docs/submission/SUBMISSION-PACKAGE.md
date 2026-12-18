@@ -8,7 +8,7 @@ human-owned upload or GitHub action. Do not mark the overall submission complete
 | Field | Final value |
 |---|---|
 | Candidate GitHub handle | `Ashu2621` |
-| Private Task 1 repository | `https://github.com/Ashu2621/doctask-ashutosh-sharma` |
+| Task 1 repository | `https://github.com/Ashu2621/promotion-evidence-platform` |
 | Reviewer invited | `o-kadam` — read invitation sent 24 August 2026; acceptance pending |
 | Task 2 Promotion Packet Builder PR | `https://github.com/superdocsapp/superdocs-builds/pull/150` |
 | S2 crash-resume PR | `https://github.com/superdocsapp/superdocs-builds/pull/151` |
